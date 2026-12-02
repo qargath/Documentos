@@ -53,6 +53,7 @@ interface DetailsPanelProps {
   onDownload: () => void
   numberDesk?: ReactNode
   editDesk?: ReactNode
+  compressionDesk?: ReactNode
 }
 
 export function DetailsPanel(props: DetailsPanelProps) {
@@ -154,6 +155,8 @@ export function DetailsPanel(props: DetailsPanelProps) {
           </section>
           <MergePanel files={props.mergeFiles} onShift={props.onShiftMergeFile} onRemove={props.onRemoveMergeFile} />
         </div>
+      ) : props.tool === 'comprimir' ? (
+        <div className="mt-4 min-h-0 flex-1 overflow-y-auto pr-1">{props.compressionDesk}</div>
       ) : props.tool === 'extraer' ? (
         <ExtractPanel pages={props.pages} selectedIds={props.selectedIds} pageCount={props.pageCount} />
       ) : props.tool === 'numerar' ? (

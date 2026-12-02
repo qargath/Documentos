@@ -7,7 +7,7 @@ export const tools = [
   { id: 'unir', label: 'Unir', ready: true },
   { id: 'extraer', label: 'Extraer páginas', ready: true },
   { id: 'numerar', label: 'Numerar páginas', ready: true },
-  { id: 'comprimir', label: 'Comprimir', ready: false },
+  { id: 'comprimir', label: 'Comprimir', ready: true },
   { id: 'convertir', label: 'Convertir', ready: false },
   { id: 'proteger', label: 'Proteger', ready: false },
   { id: 'editar', label: 'Editar PDF', ready: true },

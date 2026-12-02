@@ -1,4 +1,6 @@
 import { useEffect, useReducer, useRef, useState, type PointerEvent } from 'react'
+import { CompressionDesk, CompressionStage, defaultCompression, type CompressionBundle } from './components/CompressionStage'
+import { validateCompressionSource, type CompressionResult } from './pdf/compression'
 import { EditStage, EditDesk } from './components/EditStage'
 import { useEditInspection } from './hooks/useEditInspection'
 import { DetailsPanel } from './components/DetailsPanel'
@@ -54,6 +56,10 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
   const stayingCount = state.pages.length - state.selectedIds.length
   const [tool, setTool] = useState<ToolId>(initialTool)
   const [notesOpen, setNotesOpen] = useState(false)
+  const [compressionSettings,setCompressionSettings]=useState(defaultCompression)
+  const [compressionResult,setCompressionResult]=useState<CompressionBundle|null>(null)
+  const compressionWorker=useRef<Worker|null>(null)
+  useEffect(()=>()=>compressionWorker.current?.terminate(),[])
   const [cutAfter, setCutAfter] = useState<string[]>([])
   const [splitResult, setSplitResult] = useState<SplitBundle | null>(null)
   const [extractResult, setExtractResult] = useState<ExtractBundle | null>(null)
@@ -92,11 +98,14 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
   const extracting = tool === 'extraer'
   const numbering = tool === 'numerar'
   const editing = tool === 'editar'
-  const thumbSources = editing || notesOpen ? [] : [...state.files,...state.pages.flatMap(page=>page.revision?[{id:page.revision.id,bytes:page.revision.bytes}]:[])]
+  const compressing=tool==='comprimir'
+  const compressionKey=signature+'#'+JSON.stringify(compressionSettings)
+  const compressed=compressionResult?.signature===compressionKey?compressionResult:null
+  const thumbSources = editing || compressing || notesOpen ? [] : [...state.files,...state.pages.flatMap(page=>page.revision?[{id:page.revision.id,bytes:page.revision.bytes}]:[])]
   const docThumbs = useMergeThumbs(thumbSources)
-  const resultThumbs = useThumbs(editing || notesOpen ? null : state.result?.bytes ?? null)
+  const resultThumbs = useThumbs(editing || compressing || notesOpen ? null : state.result?.bytes ?? null)
   const inspection = useEditInspection(state.files, state.pages, editing && !notesOpen, commitObjectEdit)
-  const editBusy = inspection.drafting || inspection.mutating || (editing && state.phase !== 'idle')
+  const editBusy = inspection.drafting || inspection.mutating || ((editing||compressing) && state.phase !== 'idle')
   const editBusyRef = useRef(false)
   editBusyRef.current = editBusy
   const numberFromPage = Math.min(Math.max(1, numberFrom), Math.max(state.pages.length, 1))
@@ -163,7 +172,8 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
     function onKey(event: KeyboardEvent) {
       const target = event.target
       if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return
-      if (toolRef.current === 'editar' && !notesRef.current && (editBusyRef.current || event.key === 'Escape')) return
+      if(editBusyRef.current)return
+      if (toolRef.current === 'editar' && !notesRef.current && event.key === 'Escape') return
       if (event.key === 'Escape') {
         if (notesRef.current) {
           setNotesOpen(false)
@@ -207,6 +217,7 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
       setCutAfter([])
       setSplitResult(null)
       setExtractResult(null)
+      setCompressionResult(null)
       resetNumbering()
     } catch (error) {
       console.error(error)
@@ -278,6 +289,47 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
     const files = filesRef.current.map(file => file === source ? replacement : file)
     const pages = pagesRef.current.map(page => page.fileId === source.id ? {...page,fileId:id} : page)
     dispatch({type:'commit',files,pages,label,selectedIds:[]})
+  }
+
+  async function prepareCompression(){
+    if(editBusyRef.current||state.phase!=='idle'||!state.pages.length||compressionWorker.current)return
+    const files=filesRef.current,pages=pagesRef.current
+    editBusyRef.current=true
+    setCompressionResult(null)
+    dispatch({type:'start',phase:'building'})
+    try{
+      for(const file of files)await validateCompressionSource(file.bytes)
+      const file=files[0]
+      const same=files.length===1&&file&&pages.every((p,i)=>p.fileId===file.id&&p.sourceIndex===i)&&pages.length===await readPageCount(file.bytes)
+      const source=same?await materializeRevisions(file.bytes,pages):await mergePdfs(files,pages)
+      const result=await new Promise<CompressionResult>((resolve,reject)=>{
+        const w=new Worker(new URL('./pdf/compression.worker.ts',import.meta.url),{type:'module'})
+        compressionWorker.current=w
+        w.onmessage=(e:MessageEvent<{result?:CompressionResult;error?:string}>)=>e.data.result?resolve(e.data.result):reject(new Error(e.data.error??'No se pudo comprimir el PDF.'))
+        w.onerror=e=>reject(new Error(e.message||'El motor de compresión no pudo iniciarse.'))
+        w.onmessageerror=()=>reject(new Error('Respuesta de compresión inválida.'))
+        w.postMessage({bytes:source,settings:compressionSettings})
+      })
+      if(filesRef.current!==files||pagesRef.current!==pages)throw new Error('El documento cambió durante la compresión.')
+      setCompressionResult({...result,source,signature:compressionKey})
+      dispatch({type:'idle'})
+    }catch(e){dispatch({type:'fail',message:e instanceof Error?e.message:String(e)})}
+    finally{compressionWorker.current?.terminate();compressionWorker.current=null;editBusyRef.current=false}
+  }
+
+  function downloadCompression(){
+    if(!compressed||editBusyRef.current)return
+    saveBytes(compressed.bytes,fileTitle(state.files[0]?.name??'documento')+'-comprimido.pdf')
+  }
+
+  function applyCompression(){
+    if(!compressed||compressed.after>=compressed.before||editBusyRef.current)return
+    if(state.files.length>1&&!window.confirm('Aplicar la copia comprimida unirá los archivos del workspace en un solo PDF. ¿Continuar?'))return
+    const id=crypto.randomUUID()
+    const file:DocFile={id,name:state.files[0]?.name??'documento.pdf',bytes:new Uint8Array(compressed.bytes)}
+    const pages=state.pages.map((page,index)=>({id:page.id,fileId:id,sourceIndex:index}))
+    dispatch({type:'commit',files:[file],pages,label:'Comprimir PDF · '+((1-compressed.after/compressed.before)*100).toFixed(1)+'% de ahorro',selectedIds:[]})
+    setCompressionResult(null)
   }
 
   async function prepare() {
@@ -737,18 +789,18 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
         onPointerUp={onShellPointerUp}
         onPointerCancel={cancelMarquee}
         onDragOver={(event) => {
-          if ((tool !== 'unir' && tool !== 'editar') || editBusy || ![...event.dataTransfer.types].includes('Files')) return
+          if ((tool !== 'unir' && tool !== 'editar' && tool !== 'comprimir') || editBusy || ![...event.dataTransfer.types].includes('Files')) return
           event.preventDefault()
         }}
         onDrop={(event) => {
-          if ((tool !== 'unir' && tool !== 'editar') || editBusy || event.defaultPrevented) return
+          if ((tool !== 'unir' && tool !== 'editar' && tool !== 'comprimir') || editBusy || event.defaultPrevented) return
           const dropped = Array.from(event.dataTransfer.files)
           if (dropped.length === 0) return
           event.preventDefault()
           void onFiles(dropped)
         }}
       >
-        {tool !== 'ordenar' && tool !== 'dividir' && tool !== 'unir' && tool !== 'extraer' && tool !== 'numerar' && tool !== 'editar' ? (
+        {tool !== 'ordenar' && tool !== 'dividir' && tool !== 'unir' && tool !== 'extraer' && tool !== 'numerar' && tool !== 'editar' && tool !== 'comprimir' ? (
           <ToolSoon label={toolById(tool).label} />
         ) : state.pages.length === 0 ? (
           <DropZone
@@ -776,6 +828,8 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
               )
             }
           />
+        ) : compressing ? (
+          <CompressionStage result={compressed} busy={state.phase==='building'} pageCount={state.pages.length} sourceSize={state.files.reduce((n,file)=>n+file.bytes.length,0)}/>
         ) : editing ? (
           <EditStage model={inspection} pageCount={state.pages.length} busy={editBusy} />
         ) : merging ? (
@@ -890,6 +944,8 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
         status={
           state.phase === 'loading'
             ? 'Abriendo…'
+            : compressing
+              ? state.phase==='building'?'Comprimiendo…':compressed?'La copia está lista para comparar y descargar.':'Elige un modo y prepara la copia.'
             : editing
               ? inspection.mutating ? 'Aplicando edición en caché…' : inspection.drafting ? 'Enter confirma · Escape cancela' : inspection.loading ? 'Inspeccionando página…' : fresh ? 'La copia editada está lista para descargar.' : state.pages.length ? 'Selecciona un objeto y edita sus propiedades.' : 'Abre un PDF digital.'
               : merging
@@ -939,7 +995,9 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
                 : state.pages.length > 0)
         }
         canDownload={
-          !editBusy && (numbering
+          !editBusy && (compressing
+            ? !!compressed
+            : numbering
             ? numberReady
             : extracting
             ? extractReady
@@ -972,10 +1030,11 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
         historyLocked={editBusy || state.phase !== 'idle'}
         onGoto={(index) => { if (!editBusyRef.current && state.phase === 'idle') dispatch({ type: 'goto', index }) }}
         onPrepare={() =>
-          void (numbering ? prepareNumber() : extracting ? prepareExtract() : splitting ? prepareSplit() : prepare())
+          void (compressing ? prepareCompression() : numbering ? prepareNumber() : extracting ? prepareExtract() : splitting ? prepareSplit() : prepare())
         }
-        onDownload={numbering ? downloadNumber : extracting ? downloadExtract : splitting ? downloadSplit : download}
+        onDownload={compressing ? downloadCompression : numbering ? downloadNumber : extracting ? downloadExtract : splitting ? downloadSplit : download}
         editDesk={<EditDesk model={inspection} busy={editBusy} />}
+        compressionDesk={<CompressionDesk settings={compressionSettings} onChange={settings=>{setCompressionSettings(settings);setCompressionResult(null)}} busy={editBusy} result={compressed} onApply={applyCompression}/>}
         numberDesk={
           numbering && numberMode === 'asistido' && numberStep === 'insercion' ? (
             <NumberDesk
