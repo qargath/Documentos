@@ -1,6 +1,6 @@
 import { analyzeFont, permitsFontEditing } from './font-engine.ts'
 import { missingFontCharacters } from './edit-fonts.ts'
-import { inspectLoadedPage, inspectPage, readBytes, readEmbeddedFont, withDocumentPage, withMemory, writeBytes, type Engine, type PdfObject } from './edit-inspection.ts'
+import { inspectLoadedPage, inspectPage, readIsolatedText, readBytes, readEmbeddedFont, withDocumentPage, withMemory, writeBytes, type Engine, type PdfObject } from './edit-inspection.ts'
 
 export type EditAction =
   | { kind:'text'; index:number; text:string }
@@ -94,7 +94,7 @@ function duplicateNative(e:Engine,bytes:Uint8Array,doc:number,page:number,pageIn
 function verifyDuplicate(source:PdfObject,copy:PdfObject|undefined,dx:number,dy:number) {
   ensure(copy&&copy.type===source.type,'No se pudo verificar el tipo de la copia.')
   ensure(copy.bounds.every((v,i)=>Math.abs(v-source.bounds[i]-(i%2===0?dx:dy))<0.1),'No se pudo verificar la posición de la copia.')
-  for(const key of ['text','font','embedded','size','color','alpha','stroke','strokeAlpha','strokeWidth','filled','stroked','renderMode'] as const) {
+  for(const key of ['font','embedded','size','color','alpha','stroke','strokeAlpha','strokeWidth','filled','stroked','renderMode'] as const) {
     const a=source[key],b=copy[key]
     ensure(typeof a==='number'&&typeof b==='number'?Math.abs(a-b)<0.01:a===b,'No se pudo verificar una propiedad de la copia: '+key+'.')
   }
@@ -203,8 +203,29 @@ export function editObject(e:Engine,bytes:Uint8Array,pageIndex:number,action:Edi
   ensure(after.total===originalTotal+(action.kind==='duplicate'?1:action.kind==='delete'?-1:0),'La estructura de objetos cambió inesperadamente. No se aplicó la edición.')
   if(action.kind==='duplicate') {
     withDocumentPage(e,output,pageIndex,(doc,_page)=>ensure(e.FPDF_GetPageCount(doc)===originalPages,'Cambió la cantidad de páginas. No se aplicó la edición.'))
-    for(const before of originalObjects)verifyDuplicate(before,after.objects.find(o=>o.index===before.index),0,0)
+    // The whole-page text API includes inferred separators and can suppress
+    // overlapping glyphs. Compare isolated native text on the saved bytes,
+    // not the contextual reading-order string. Geometry and style checks
+    // remain mandatory for every existing object and for the new object.
+    const sourceTexts=new Map<number,string>()
+    function verifyText(before:PdfObject,afterIndex:number) {
+      if(before.type!==1)return
+      let expected=sourceTexts.get(before.index)
+      if(expected===undefined) {
+        expected=readIsolatedText(e,bytes,pageIndex,before.index)
+        sourceTexts.set(before.index,expected)
+      }
+      if(before.index===action.index)ensure(expected.length>0,'El objeto no tiene texto Unicode verificable para duplicar.')
+      const actual=readIsolatedText(e,output,pageIndex,afterIndex)
+      ensure(actual===expected,'No se pudo verificar el contenido de texto aislado del objeto '+(afterIndex+1)+'. No se aplicó la duplicación.')
+    }
+    for(const before of originalObjects) {
+      const retained=after.objects.find(o=>o.index===before.index)
+      verifyDuplicate(before,retained,0,0)
+      if(before.type===1&&(before.index===action.index||before.text!==retained?.text))verifyText(before,before.index)
+    }
     verifyDuplicate(original,after.objects.find(o=>o.index===originalTotal),action.dx,action.dy)
+    verifyText(original,originalTotal)
     return output
   }
   if(action.kind!=='delete') {

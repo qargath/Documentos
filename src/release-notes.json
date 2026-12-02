@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.2.10",
+    "date": "2026-12-02",
+    "title": "Verificación de duplicación de texto",
+    "fixed": [
+      "La duplicación verifica el contenido de cada objeto de texto en una instancia temporal aislada, sin depender de los espacios inferidos o caracteres solapados del orden de lectura de la página. Se conservan las validaciones de geometría, estilo, cantidad de objetos y páginas."
+    ]
+  },
+  {
     "version": "0.2.9",
     "date": "2026-12-02",
     "title": "Muestra de imagen para pruebas",

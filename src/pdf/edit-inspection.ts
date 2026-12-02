@@ -150,6 +150,35 @@ export function inspectPage(engine: Engine,bytes: Uint8Array,pageIndex: number):
   return withDocumentPage(engine,bytes,pageIndex,(doc,page)=>inspectLoadedPage(engine,doc,page))
 }
 
+// Page-wide extraction reconstructs reading order and can append synthetic
+// spaces or suppress overlapping duplicate characters. Validate a native
+// object's own text in a fresh disposable document, with no other objects.
+// Never mutate the document being edited or the bytes being validated.
+export function readIsolatedText(engine:Engine,bytes:Uint8Array,pageIndex:number,index:number):string {
+  return withDocumentPage(engine,bytes,pageIndex,(_doc,page)=>{
+    const total=engine.FPDFPage_CountObjects(page)
+    const target=engine.FPDFPage_GetObject(page,index)
+    if(!target||engine.FPDFPageObj_GetType(target)!==1)throw new Error('No se encontró el objeto de texto para verificar.')
+    for(let i=total-1;i>=0;i--) {
+      if(i===index)continue
+      const other=engine.FPDFPage_GetObject(page,i)
+      if(!other||!engine.FPDFPage_RemoveObject(page,other))throw new Error('No se pudo aislar el objeto de texto.')
+      engine.FPDFPageObj_Destroy(other)
+    }
+    if(engine.FPDFPage_CountObjects(page)!==1)throw new Error('No se pudo aislar el texto.')
+    const textPage=engine.FPDFText_LoadPage(page)
+    if(!textPage)throw new Error('No se pudo leer el texto aislado.')
+    try {
+      const length=engine.FPDFTextObj_GetText(target,textPage,0,0)
+      if(length<2||length>2_000_000)throw new Error('No se pudo verificar la longitud del texto aislado.')
+      return withMemory(engine,length,p=>{
+        if(engine.FPDFTextObj_GetText(target,textPage,p,length)!==length)throw new Error('No se pudo verificar el texto aislado.')
+        return engine.pdfium.UTF16ToString(p,length)
+      })
+    } finally {engine.FPDFText_ClosePage(textPage)}
+  })
+}
+
 function readObject(engine: Engine, handle: number, index: number, type: number, textPage: number): PdfObject | null {
   const m = engine.pdfium
   return withMemory(engine, 16, p => {

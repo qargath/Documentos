@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
 import { viewportRectangle, inverseLinear, viewportDelta, caretFromGlyphs, dragMotion } from '../src/pdf/edit-geometry.ts'
 import { missingFontCharacters } from '../src/pdf/edit-fonts.ts'
-import { createInspectionEngine, inspectPage, withDocumentPage } from '../src/pdf/edit-inspection.ts'
+import { createInspectionEngine, inspectPage, readIsolatedText, withDocumentPage } from '../src/pdf/edit-inspection.ts'
 import { editObject, prepareTextDraft } from '../src/pdf/edit-object.ts'
 
 // Regression: the editor must not depend on removed PDF.js viewport methods.
@@ -172,12 +172,30 @@ for(const index of [text.index,vector.index]) {
   const copy=objects.objects.find(o=>o.index===result.total)!
   assert.deepEqual(retained.bounds,srcObj.bounds)
   assert.equal(copy.type,srcObj.type)
-  assert.equal(copy.text,srcObj.text)
+  if(srcObj.type===1) {
+    const expected=readIsolatedText(engine,bytes,0,index)
+    assert.equal(expected,'Hola mundo')
+    assert.equal(readIsolatedText(engine,output,0,index),expected)
+    assert.equal(readIsolatedText(engine,output,0,result.total),expected)
+  } else assert.equal(copy.text,srcObj.text)
   assert.equal(copy.font,srcObj.font)
   assert.ok(Math.abs(copy.bounds[0]-srcObj.bounds[0]-80)<.1)
   assert.ok(Math.abs(copy.bounds[1]-srcObj.bounds[1])<.1)
   assert.deepEqual(bytes,original)
 }
+// Close and overlapping copies must remain independently readable, even
+// when the page-wide reading-order algorithm suppresses duplicate glyphs.
+for(const dx of [5,160]) {
+  const output=editObject(engine,bytes,0,{kind:'duplicate',index:text.index,dx,dy:0})
+  const objects=inspectPage(engine,output,0)
+  assert.equal(objects.total,result.total+1)
+  assert.equal(readIsolatedText(engine,output,0,text.index),'Hola mundo')
+  assert.equal(readIsolatedText(engine,output,0,result.total),'Hola mundo')
+  assert.deepEqual(objects.objects.find(o=>o.index===text.index)?.bounds,text.bounds)
+  assert.ok(Math.abs(objects.objects.find(o=>o.index===result.total)!.bounds[0]-text.bounds[0]-dx)<.1)
+  assert.deepEqual(bytes,original)
+}
+console.log('duplicación de texto verificada por objeto ok')
 const imageCopy=editObject(engine,withImage,0,{kind:'duplicate',index:im.index,dx:0,dy:60})
 const imageCopyInfo=inspectPage(engine,imageCopy,0)
 assert.equal(imageCopyInfo.total,inspectPage(engine,withImage,0).total+1)
