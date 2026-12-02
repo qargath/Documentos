@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.2.8",
+    "date": "2026-12-02",
+    "title": "Validación de límites de trazados",
+    "fixed": [
+      "Se distingue la geometría exacta de un trazado sin contorno de la envolvente de un trazado con contorno calculada por PDFium. Las pruebas incluyen los valores observados en caso de error."
+    ]
+  },
+  {
     "version": "0.2.7",
     "date": "2026-12-02",
     "title": "Inicialización PDFium en rutas Unicode",

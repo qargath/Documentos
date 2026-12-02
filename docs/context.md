@@ -112,3 +112,7 @@ DetailsPanel reutiliza TabButton, Shortcut y el mismo panel de historial para Or
 ### Rutas Unicode (0.2.7)
 
 Emscripten puede abortar en `_environ_get` / `stringToAscii` al copiar el nombre de programa derivado de `process.argv[1]` a su entorno POSIX virtual. `createInspectionEngine` fija `thisProgram` a `./documentos-pdfium` (ASCII); no cambia rutas de Windows ni modifica el entorno del proceso. `check-editor.ts` fuerza una ruta de prueba con corazón durante la inicialización y restaura los argumentos después. Se debe validar en Windows con el WASM instalado.
+
+### Límites de trazados (0.2.8)
+
+`FPDFPageObj_GetBounds` incluye la envolvente del contorno. La prueba de inspección usa un rectángulo con contorno de 1 pt, verifica su grosor y una expansión razonable de los cuatro límites; una segunda muestra sin contorno comprueba las coordenadas exactas. Se conservan las comprobaciones de desplazamiento y duplicación. No se modifica el comportamiento del motor ni se omite ninguna prueba. Pendiente verificar el WASM en el equipo Windows.

@@ -48,8 +48,23 @@ assert.ok(Math.abs((text.size ?? 0)-20)<0.01)
 assert.ok(text.font)
 assert.ok(vector)
 assert.equal(vector.color,'#ff0000')
-assert.ok(Math.abs(vector.bounds[0]-30)<1)
-assert.ok(Math.abs(vector.bounds[3]-80)<1)
+// FPDFPageObj_GetBounds includes the native stroke envelope, not just path
+// vertices. PDFium may conservatively use the full line width at joins.
+assert.equal(vector.stroked,true)
+assert.ok(Math.abs((vector.strokeWidth??-1)-1)<0.01)
+const expectedBounds=[30,30,100,80]
+const strokeExpansion=vector.bounds.map((v,i)=>i<2?expectedBounds[i]-v:v-expectedBounds[i])
+assert.ok(strokeExpansion.every(v=>v>=-0.01&&v<=2.01),
+  'Límites de trazado con contorno: '+JSON.stringify(vector.bounds)+'; geometría: '+JSON.stringify(expectedBounds)+'; expansión: '+JSON.stringify(strokeExpansion))
+// Independently verify exact path coordinates without a stroke.
+const plainDoc=await PDFDocument.create()
+plainDoc.addPage([400,300]).drawRectangle({x:30,y:30,width:70,height:50,color:rgb(1,0,0),borderWidth:0})
+const plainBytes=await plainDoc.save()
+const plain=inspectPage(engine,plainBytes,0).objects.find(o=>o.type===2)
+assert.ok(plain)
+assert.equal(plain.stroked,false)
+assert.ok(plain.bounds.every((v,i)=>Math.abs(v-expectedBounds[i])<0.01),
+  'Límites sin contorno: '+JSON.stringify(plain.bounds)+'; esperados: '+JSON.stringify(expectedBounds))
 assert.equal(result.imageOnly,false)
 assert.equal(inspectPage(engine,bytes,1).total,0)
 assert.equal(inspectPage(engine,bytes,1).imageOnly,false)
