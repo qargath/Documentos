@@ -120,7 +120,7 @@ export function EditStage({ model, pageCount, busy }: { model: EditInspectionMod
           <button className={button} type="button" disabled={busy||zoom>=250} onClick={() => setZoom(z => Math.min(250,z+25))} aria-label="Aumentar zoom">+</button>
         </div>
       </div>
-      <p className="mb-2 text-xs text-muted">{offset?(offset.duplicate?'Duplicando objeto · ':'Moviendo objeto · ')+Math.round(offset.x)+' / '+Math.round(offset.y)+' px':'Shift: restringir eje · Alt: duplicar · Shift + Alt: duplicar alineado'}</p>
+      {offset&&<p className="sr-only" role="status">{offset.duplicate?'Duplicando objeto':'Moviendo objeto'}</p>}
       <div ref={scroll} className="min-h-0 flex-1 overflow-auto" onClick={() => select(null)}>
         {preview ? (
           <div ref={sheet} className="relative mx-auto my-2 overflow-hidden bg-white shadow-md" style={{ width, aspectRatio: preview.width / preview.height }} onClick={event => { event.stopPropagation(); select(null) }}>
@@ -283,7 +283,7 @@ function ObjectControls({object,model,disabled}:{object:VisualObject;model:EditI
         {([[dx,setDx,'Mover X (pt)'],[dy,setDy,'Mover Y (pt)'],[sx,setSx,'Escala X (%)'],[sy,setSy,'Escala Y (%)'],[angle,setAngle,'Rotación (°)']] as [string,(v:string)=>void,string][]).map(([value,set,label])=><label key={label} className="text-xs text-muted">{label}<input type="number" step="any" className={inputClass} value={value} disabled={locked} onChange={e=>set(e.target.value)}/></label>)}
       </div>
       <button type="button" className={button} disabled={locked||!validTransform} onClick={()=>void model.apply({kind:'transform',index:object.index,dx:Number(dx),dy:Number(dy),sx:Number(sx)/100,sy:Number(sy)/100,angle:Number(angle)},'Transformar objeto')}>Aplicar transformación</button>
-      <p className="text-xs text-muted">Y positivo hacia arriba. Arrastra con Shift para restringir el eje o con Alt para duplicar.</p>
+      <p className="text-xs text-muted">Y positivo hacia arriba.</p>
     </section>
     <button type="button" className={button+' text-stamp'} disabled={disabled||decoding} onClick={()=>{if(window.confirm('¿Eliminar este objeto de la copia de trabajo?'))void model.apply({kind:'delete',index:object.index},'Eliminar objeto')}}>Eliminar objeto</button>
   </div>

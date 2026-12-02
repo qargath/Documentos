@@ -961,7 +961,8 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
         onUndo={() => dispatch({ type: 'undo' })}
         onRedo={() => dispatch({ type: 'redo' })}
         onRestore={() => dispatch({ type: 'restore' })}
-        onGoto={(index) => dispatch({ type: 'goto', index })}
+        historyLocked={editBusy || state.phase !== 'idle'}
+        onGoto={(index) => { if (!editBusyRef.current && state.phase === 'idle') dispatch({ type: 'goto', index }) }}
         onPrepare={() =>
           void (numbering ? prepareNumber() : extracting ? prepareExtract() : splitting ? prepareSplit() : prepare())
         }

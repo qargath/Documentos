@@ -48,6 +48,7 @@ interface DetailsPanelProps {
   onRedo: () => void
   onRestore: () => void
   onGoto: (index: number) => void
+  historyLocked: boolean
   onPrepare: () => void
   onDownload: () => void
   numberDesk?: ReactNode
@@ -57,7 +58,11 @@ interface DetailsPanelProps {
 export function DetailsPanel(props: DetailsPanelProps) {
   const current = toolById(props.tool)
   const selected = new Set(props.selectedIds)
-  const [tab, setTab] = useState<PanelTab>('paginas')
+  const editing = props.tool === 'editar'
+  const [orderTab, setOrderTab] = useState<PanelTab>('paginas')
+  const [editorTab, setEditorTab] = useState<PanelTab>('paginas')
+  const tab = editing ? editorTab : orderTab
+  const setTab = editing ? setEditorTab : setOrderTab
   const currentStep = useRef<HTMLButtonElement>(null)
   const changes = Math.max(0, props.steps.length - 1)
 
@@ -112,18 +117,7 @@ export function DetailsPanel(props: DetailsPanelProps) {
       {props.error ? <p className="mt-2 text-sm font-medium text-stamp">{props.error}</p> : null}
       {props.thumbError ? <p className="mt-2 text-sm text-muted">{props.thumbError}</p> : null}
 
-      {props.tool === 'editar' ? (
-        <div className="mt-4 flex min-h-0 flex-1 flex-col">
-          <section className="shrink-0">
-            <h2 className="text-[11px] font-semibold tracking-[0.12em] text-gold uppercase">Acciones</h2>
-            <div className="mt-2 flex items-center gap-1 rounded-xl border-[1.5px] border-line bg-well px-1.5 py-1">
-              <IconButton label="Deshacer (Ctrl+Z)" svg={actionIcons.deshacer} disabled={!props.canUndo} onClick={props.onUndo}/>
-              <IconButton label="Rehacer (Ctrl+Mayús+Z)" svg={actionIcons.rehacer} disabled={!props.canRedo} onClick={props.onRedo}/>
-            </div>
-          </section>
-          <div className="mt-4 min-h-0 flex-1 overflow-y-auto pr-1">{props.editDesk}</div>
-        </div>
-      ) : props.tool === 'dividir' ? (
+      {props.tool === 'dividir' ? (
         <SplitPanel
           pageCount={props.pageCount}
           parts={props.splitParts}
@@ -132,6 +126,15 @@ export function DetailsPanel(props: DetailsPanelProps) {
         />
       ) : props.tool === 'unir' ? (
         <div className="mt-4 flex min-h-0 flex-1 flex-col">
+          {editing ? (
+            <section className="shrink-0">
+              <h2 className="text-[11px] font-semibold tracking-[0.12em] text-gold uppercase">Acciones</h2>
+              <div className="mt-2 flex items-center gap-1 rounded-xl border-[1.5px] border-line bg-well px-1.5 py-1">
+                <IconButton label="Deshacer (Ctrl+Z)" svg={actionIcons.deshacer} disabled={!props.canUndo} onClick={props.onUndo}/>
+                <IconButton label="Rehacer (Ctrl+Mayús+Z)" svg={actionIcons.rehacer} disabled={!props.canRedo} onClick={props.onRedo}/>
+              </div>
+            </section>
+          ) : (
           <section className="shrink-0">
             <h2 className="text-[11px] font-semibold tracking-[0.12em] text-gold uppercase">Acciones</h2>
             <div className="mt-2 flex items-center justify-between rounded-xl border-[1.5px] border-line bg-well px-1.5 py-1">
@@ -158,6 +161,7 @@ export function DetailsPanel(props: DetailsPanelProps) {
               />
             </div>
           </section>
+          )}
           <MergePanel files={props.mergeFiles} onShift={props.onShiftMergeFile} onRemove={props.onRemoveMergeFile} />
         </div>
       ) : props.tool === 'extraer' ? (
@@ -171,7 +175,7 @@ export function DetailsPanel(props: DetailsPanelProps) {
             <p className="mt-2 text-sm text-muted">Preparar arma un PDF nuevo. El archivo abierto queda igual.</p>
           </section>
         )
-      ) : current.ready ? (
+      ) : (editing || current.ready) ? (
         <div className="mt-4 flex min-h-0 flex-1 flex-col">
           <section className="shrink-0">
             <h2 className="text-[11px] font-semibold tracking-[0.12em] text-gold uppercase">Acciones</h2>
@@ -203,8 +207,8 @@ export function DetailsPanel(props: DetailsPanelProps) {
           <div className="mt-4 flex shrink-0 gap-3 border-b-[1.5px] border-line" role="tablist" aria-label="Panel">
             <TabButton
               active={tab === 'paginas'}
-              label="Páginas"
-              svg={toolIcons.ordenar}
+              label={editing ? "Editor" : "Páginas"}
+              svg={editing ? toolIcons.editar : toolIcons.ordenar}
               onClick={() => setTab('paginas')}
             />
             <TabButton
@@ -217,7 +221,9 @@ export function DetailsPanel(props: DetailsPanelProps) {
             <TabButton active={tab === 'atajos'} label="Atajos" svg={atajosIcon} onClick={() => setTab('atajos')} />
           </div>
 
-          {tab === 'paginas' ? (
+          {editing && <div className={tab === 'paginas' ? 'mt-3 min-h-0 flex-1 overflow-y-auto pr-1' : 'hidden'} role="tabpanel">{props.editDesk}</div>}
+
+          {!editing && tab === 'paginas' ? (
             <div className="mt-3 flex min-h-0 flex-1 flex-col" role="tabpanel">
               <div className="mb-2.5 flex shrink-0 items-center justify-between gap-3">
                 <h3 className="text-[11px] font-semibold tracking-[0.12em] text-gold uppercase">
@@ -281,6 +287,7 @@ export function DetailsPanel(props: DetailsPanelProps) {
                                 ? 'border-transparent text-muted hover:bg-well'
                                 : 'border-transparent text-ink hover:bg-well hover:text-ink'
                           }`}
+                          disabled={props.historyLocked}
                           onClick={() => props.onGoto(stepIndex)}
                         >
                           <span className="flex min-w-0 items-center">
@@ -302,15 +309,15 @@ export function DetailsPanel(props: DetailsPanelProps) {
                 </ol>
               )}
               <div className="mt-2.5 flex shrink-0 items-center justify-between px-1 text-[11px] text-muted">
-                <span>Haz clic en un paso para viajar en el tiempo</span>
+                <span>{props.historyLocked ? 'Finaliza la operación actual para navegar.' : 'Haz clic en un paso para viajar en el tiempo'}</span>
                 <button type="button" className="font-medium text-stamp underline" onClick={() => setTab('paginas')}>
-                  Ver orden
+                  {editing ? 'Ver editor' : 'Ver orden'}
                 </button>
               </div>
             </div>
           ) : null}
 
-          {tab === 'atajos' ? (
+          {tab === 'atajos' ? (editing ? <EditorShortcuts /> : (
             <div className="mt-3 min-h-0 flex-1 space-y-3.5 overflow-y-auto pr-1 text-xs text-ink" role="tabpanel">
               <p className="rounded-[10px] border border-note-line bg-note-bg px-3 py-2.5 text-[11px] leading-snug text-note">
                 {props.pageCount > 1 ? `${props.pageCount} páginas. ` : ''}
@@ -339,7 +346,7 @@ export function DetailsPanel(props: DetailsPanelProps) {
                 presiona Preparar PDF y luego Descargar.
               </p>
             </div>
-          ) : null}
+          )) : null}
         </div>
       ) : (
         <section className="mt-8">
@@ -348,6 +355,40 @@ export function DetailsPanel(props: DetailsPanelProps) {
         </section>
       )}
     </aside>
+  )
+}
+
+function EditorShortcuts() {
+  return (
+    <div className="mt-3 min-h-0 flex-1 space-y-3.5 overflow-y-auto pr-1 text-xs text-ink" role="tabpanel">
+      <div>
+        <p className="mb-1.5 text-[10px] font-bold tracking-[0.1em] text-quiet uppercase">Selección y texto</p>
+        <Shortcut keys={['Clic']} text="Seleccionar objeto" />
+        <Shortcut keys={['Doble clic']} text="Editar texto compatible en la página" />
+        <Shortcut keys={['Enter']} text="Confirmar texto" />
+        <Shortcut keys={['Esc']} text="Cancelar edición o arrastre" />
+        <Shortcut text="Deseleccionar objeto" note="Clic en el vacío" />
+      </div>
+      <div>
+        <p className="mb-1.5 text-[10px] font-bold tracking-[0.1em] text-quiet uppercase">Manipulación de objetos</p>
+        <Shortcut keys={['Arrastrar']} text="Mover objeto libremente" />
+        <Shortcut keys={['Mayús', 'Arrastrar']} text="Mover en un solo eje" />
+        <Shortcut keys={['Alt', 'Arrastrar']} text="Duplicar objeto" />
+        <Shortcut keys={['Mayús', 'Alt', 'Arrastrar']} text="Duplicar en un solo eje" />
+        <p className="mt-2 text-[11px] leading-snug text-muted">Suelta Mayús para recuperar el movimiento libre. Una vez iniciada la copia, soltar Alt no cancela la duplicación.</p>
+      </div>
+      <div>
+        <p className="mb-1.5 text-[10px] font-bold tracking-[0.1em] text-quiet uppercase">Vista</p>
+        <Shortcut text="Aumentar o reducir zoom" note="Botones + / −" />
+        <Shortcut text="Restablecer zoom" note="Clic en porcentaje" />
+        <Shortcut text="Cambiar de página" note="Flechas superiores" />
+      </div>
+      <div>
+        <p className="mb-1.5 text-[10px] font-bold tracking-[0.1em] text-quiet uppercase">Historial</p>
+        <Shortcut keys={['Ctrl', 'Z']} text="Deshacer última acción" />
+        <Shortcut keys={['Ctrl', 'Mayús', 'Z']} text="Rehacer acción" />
+      </div>
+    </div>
   )
 }
 

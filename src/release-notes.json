@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.2.6",
+    "date": "2026-12-02",
+    "title": "Panel de edición organizado en pestañas",
+    "changed": [
+      "Editar PDF comparte las pestañas de Ordenar páginas: Editor, Historial y Atajos.",
+      "Las propiedades se mantienen en Editor; el historial permite recorrer los cambios de la sesión y los atajos de edición tienen su propia pestaña. Se retira la ayuda fija del lienzo."
+    ]
+  },
+  {
     "version": "0.2.5",
     "date": "2026-12-02",
     "title": "Motor tipográfico y espacio de trabajo",

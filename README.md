@@ -132,3 +132,5 @@ Arrastra para mover. Shift limita el desplazamiento al eje dominante del lienzo 
 ### Motor tipográfico y limpieza
 
 FontEngine usa PDFium para recuperar el programa de una fuente realmente incrustada, y @pdf-lib/fontkit para analizar su identidad y mapa Unicode. OS/2.fsType se verifica antes de editar o duplicar el objeto de texto; los permisos desconocidos o restrictivos no se interpretan como autorización. La fuente se usa solo en memoria; no se instala, descarga ni conserva entre documentos. El PDF guardado debe recuperar el texto solicitado con la fuente original. El permiso técnico no sustituye las condiciones de la licencia. El icono de papelera en Archivo y flujo limpia toda la sesión, conserva la herramienta activa y solicita confirmación si hay ediciones o un borrador. No elimina ningún archivo del disco.
+
+El panel de Editar PDF tiene tres pestañas: **Editor** (propiedades y objetos), **Historial** (pasos de la sesión, clic para volver a un estado) y **Atajos** (selección, texto, arrastre y modificadores). Comparte el historial de la aplicación; el original permanece intacto.
