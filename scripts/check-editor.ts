@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
+import { createInspectionEngine, inspectPage } from '../src/pdf/edit-inspection.ts'
+
+const wasm = new Uint8Array(readFileSync(new URL('../node_modules/@embedpdf/pdfium/dist/pdfium.wasm', import.meta.url)))
+const engine = await createInspectionEngine(wasm.buffer)
+const doc = await PDFDocument.create()
+const font = await doc.embedFont(StandardFonts.Helvetica)
+const sheet = doc.addPage([400,300])
+sheet.drawText('Hola mundo', {font, size:20, x:50, y:200})
+sheet.drawRectangle({x:30,y:30,width:70,height:50,color:rgb(1,0,0)})
+doc.addPage([210,310])
+const bytes = await doc.save()
+const original = bytes.slice()
+const result = inspectPage(engine,bytes,0)
+const text = result.objects.find(o => o.type===1)
+const vector = result.objects.find(o => o.type===2)
+assert.ok(text)
+assert.equal(text.text,'Hola mundo')
+assert.ok(Math.abs((text.size ?? 0)-20)<0.01)
+assert.ok(text.font)
+assert.ok(vector)
+assert.equal(vector.color,'#ff0000')
+assert.ok(Math.abs(vector.bounds[0]-30)<0.1)
+assert.ok(Math.abs(vector.bounds[3]-80)<0.1)
+assert.equal(result.imageOnly,false)
+assert.equal(inspectPage(engine,bytes,1).total,0)
+assert.equal(inspectPage(engine,bytes,1).imageOnly,false)
+assert.throws(()=>inspectPage(engine,bytes,2))
+assert.deepEqual(bytes,original)
+assert.deepEqual(inspectPage(engine,bytes,0),result)
+console.log('inspección nativa de PDF ok')

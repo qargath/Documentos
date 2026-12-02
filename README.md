@@ -110,3 +110,7 @@ En el pie de la barra, la pestaña de la izquierda muestra la versión. Al abrir
 Comprimir, Convertir y Proteger aparecen en la lista, pero aún no se pueden usar.
 
 Un PDF con contraseña no se puede abrir.
+
+## Editar PDF — primera etapa
+
+Debajo de Proteger está Editar PDF. Abre un PDF o cambia a esta función desde un documento abierto. El centro muestra la página y el panel derecho sus objetos de primer nivel: texto, trazados, imágenes y grupos. Puedes seleccionar un elemento mediante el lienzo o la lista, avanzar por las páginas e inspeccionar sus propiedades. No se modifica el PDF todavía. Las páginas compuestas solo por imágenes se identifican como posibles escaneos; no se usa OCR.

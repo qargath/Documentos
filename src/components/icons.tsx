@@ -16,6 +16,7 @@ import extraer from '../../icons/funciones/extraer-paginas.svg?raw'
 import numerar from '../../icons/funciones/numerar-paginas.svg?raw'
 import ordenar from '../../icons/funciones/ordenar-paginas.svg?raw'
 import proteger from '../../icons/funciones/proteger.svg?raw'
+import editar from '../../icons/funciones/editar.svg?raw'
 import unir from '../../icons/funciones/unir.svg?raw'
 import splitHalf from '../../icons/split-half.svg?raw'
 import splitThree from '../../icons/split-three.svg?raw'
@@ -32,6 +33,7 @@ export const toolIcons = {
   comprimir,
   convertir,
   proteger,
+  editar,
 }
 
 export const actionIcons = {

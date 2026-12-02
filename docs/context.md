@@ -77,3 +77,7 @@ El código se actualiza por `git pull --ff-only origin main` o `gitpull.bat`. El
 
 No se requieren etiquetas, releases ni imágenes. Se conserva la identidad de versión en `VERSION`, `package.json`, `package-lock.json` y la primera entrada de `src/release-notes.json`. Los cambios de infraestructura anteriores están disponibles en el historial Git.
 
+
+## Editor PDF
+
+Editar PDF se ubica debajo de Proteger y utiliza la misma mesa, panel derecho de 360 px, estilos y documento compartido. Primera etapa: `src/pdf/edit-inspection.ts` encapsula PDFium WASM 2.14.4; el worker carga el binario local, sin CDN. `useEditInspection` inspecciona la página de origen y transforma sus límites con el viewport de PDF.js. El lienzo y panel están en `src/components/EditStage.tsx`. La selección no modifica bytes ni historial. La detección de páginas de solo imágenes es heurística y no reemplaza OCR. La edición de contenido y exportación se mantienen deshabilitadas hasta validar esta etapa. `scripts/check-editor.ts` prueba la inspección de un PDF digital de ejemplo. El paquete está fijado en el lock, pero la descarga e integridad del tarball deben comprobarse en la instalación npm local.

@@ -1,4 +1,6 @@
 import { useEffect, useReducer, useRef, useState, type PointerEvent } from 'react'
+import { EditStage, EditDesk } from './components/EditStage'
+import { useEditInspection } from './hooks/useEditInspection'
 import { DetailsPanel } from './components/DetailsPanel'
 import { NumberDesk, NumberStage, type NumberMode, type NumberStep } from './components/NumberStage'
 import { FileDeck } from './components/FileDeck'
@@ -85,6 +87,8 @@ export default function App() {
   const merging = tool === 'unir'
   const extracting = tool === 'extraer'
   const numbering = tool === 'numerar'
+  const editing = tool === 'editar'
+  const inspection = useEditInspection(state.files, state.pages, editing && !notesOpen)
   const numberFromPage = Math.min(Math.max(1, numberFrom), Math.max(state.pages.length, 1))
   const numberAlignNow = numberAlign
   const numberSizeNow = numberMode === 'automatico' ? NUMBER_SIZE : numberSize
@@ -125,7 +129,7 @@ export default function App() {
       : fresh && manyFiles
         ? 'El PDF está listo. Revísalo y descárgalo.'
         : describeMerge(state.files.length, state.pages.length)
-  const { mainRef, cardWidth } = useSheetScale(!notesOpen)
+  const { mainRef, cardWidth } = useSheetScale(!notesOpen && !editing)
   const canUndo = state.index > 0
   const canRedo = state.index < state.steps.length - 1
   const canMoveEarlier = merging ? selectedFileIndex > 0 : state.selectedIds.length > 0 && beforeFirst > 0
@@ -149,6 +153,7 @@ export default function App() {
     function onKey(event: KeyboardEvent) {
       const target = event.target
       if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return
+      if (toolRef.current === 'editar' && !notesRef.current) return
       if (event.key === 'Escape') {
         if (notesRef.current) {
           setNotesOpen(false)
@@ -689,7 +694,9 @@ export default function App() {
         id="trabajo"
         ref={mainRef}
         className={`min-w-0 flex-1 ${
-          numbering && numberStep === 'insercion' && state.pages.length > 0
+          editing && state.pages.length > 0
+            ? 'flex min-h-0 flex-col overflow-hidden px-6 py-6'
+            : numbering && numberStep === 'insercion' && state.pages.length > 0
             ? 'flex min-h-0 flex-col overflow-hidden px-8 py-8'
             : splitting && state.pages.length > 0
               ? 'flex min-h-0 flex-col overflow-hidden px-6 pt-6 pb-4'
@@ -711,14 +718,16 @@ export default function App() {
           void onFiles(dropped)
         }}
       >
-        {tool !== 'ordenar' && tool !== 'dividir' && tool !== 'unir' && tool !== 'extraer' && tool !== 'numerar' ? (
+        {tool !== 'ordenar' && tool !== 'dividir' && tool !== 'unir' && tool !== 'extraer' && tool !== 'numerar' && tool !== 'editar' ? (
           <ToolSoon label={toolById(tool).label} />
         ) : state.pages.length === 0 ? (
           <DropZone
             busy={state.phase === 'loading'}
             error={state.error}
             hint={
-              merging
+              editing
+                ? 'Abre un PDF digital. Selecciona el texto, las imágenes y los objetos gráficos originales de cada página. Sin OCR.'
+                : merging
                 ? 'Suelta los PDF. Aquí los ordenas enteros. En Ordenar páginas ves cada hoja.'
                 : splitting
                   ? 'Abre el PDF. Luego lo partes a la mitad, en partes iguales, cada tantas páginas, o con el riel.'
@@ -737,6 +746,8 @@ export default function App() {
               )
             }
           />
+        ) : editing ? (
+          <EditStage model={inspection} pageCount={state.pages.length} />
         ) : merging ? (
           <FileDeck
             files={state.files.map((file) => ({
@@ -843,7 +854,9 @@ export default function App() {
         status={
           state.phase === 'loading'
             ? 'Abriendo…'
-            : merging
+            : editing
+              ? inspection.loading ? 'Inspeccionando página…' : 'Selecciona un objeto de la página.'
+              : merging
               ? joinStatus
               : splitting
                 ? splitStatus
@@ -876,7 +889,7 @@ export default function App() {
         canUndo={canUndo}
         canRedo={canRedo}
         canPrepare={
-          state.phase === 'idle' &&
+          !editing && state.phase === 'idle' &&
           (numbering
             ? state.pages.length > 0 &&
               ((numberMode === 'automatico' && numberStep === 'config') ||
@@ -890,13 +903,13 @@ export default function App() {
                 : state.pages.length > 0)
         }
         canDownload={
-          numbering
+          !editing && (numbering
             ? numberReady
             : extracting
             ? extractReady
             : splitting
               ? splitReady
-              : fresh && state.result !== null && (merging ? state.files.length > 1 : true)
+              : fresh && state.result !== null && (merging ? state.files.length > 1 : true))
         }
         preparing={state.phase === 'building'}
         prepareLabel={splitting ? 'Preparar los PDF' : 'Preparar PDF'}
@@ -925,6 +938,7 @@ export default function App() {
           void (numbering ? prepareNumber() : extracting ? prepareExtract() : splitting ? prepareSplit() : prepare())
         }
         onDownload={numbering ? downloadNumber : extracting ? downloadExtract : splitting ? downloadSplit : download}
+        editDesk={<EditDesk model={inspection} />}
         numberDesk={
           numbering && numberMode === 'asistido' && numberStep === 'insercion' ? (
             <NumberDesk

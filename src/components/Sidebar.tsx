@@ -10,6 +10,7 @@ export const tools = [
   { id: 'comprimir', label: 'Comprimir', ready: false },
   { id: 'convertir', label: 'Convertir', ready: false },
   { id: 'proteger', label: 'Proteger', ready: false },
+  { id: 'editar', label: 'Editar PDF', ready: true },
 ] as const
 
 export type ToolId = (typeof tools)[number]['id']

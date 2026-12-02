@@ -49,6 +49,7 @@ interface DetailsPanelProps {
   onPrepare: () => void
   onDownload: () => void
   numberDesk?: ReactNode
+  editDesk?: ReactNode
 }
 
 export function DetailsPanel(props: DetailsPanelProps) {
@@ -108,7 +109,9 @@ export function DetailsPanel(props: DetailsPanelProps) {
       {props.error ? <p className="mt-2 text-sm font-medium text-stamp">{props.error}</p> : null}
       {props.thumbError ? <p className="mt-2 text-sm text-muted">{props.thumbError}</p> : null}
 
-      {props.tool === 'dividir' ? (
+      {props.tool === 'editar' ? (
+        <div className="mt-4 min-h-0 flex-1 overflow-y-auto pr-1">{props.editDesk}</div>
+      ) : props.tool === 'dividir' ? (
         <SplitPanel
           pageCount={props.pageCount}
           parts={props.splitParts}

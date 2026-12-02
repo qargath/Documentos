@@ -1,5 +1,17 @@
 [
   {
+    "version": "0.2.0",
+    "date": "2026-12-02",
+    "title": "Editor PDF: primera etapa",
+    "added": [
+      "Editar PDF aparece debajo de Proteger. Permite inspeccionar y seleccionar texto, imágenes y objetos gráficos del PDF digital.",
+      "El panel de propiedades muestra la geometría, la fuente y el relleno cuando están disponibles."
+    ],
+    "changed": [
+      "Esta etapa solo inspecciona el PDF: aún no modifica ni exporta cambios. El motor funciona localmente, sin OCR."
+    ]
+  },
+  {
     "version": "0.1.3",
     "date": "2026-12-02",
     "title": "Ejecución nativa en Windows",
