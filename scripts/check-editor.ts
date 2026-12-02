@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFontPermission, permitsFontEditing, analyzeFont } from '../src/pdf/font-engine.ts'
 import { readFileSync } from 'node:fs'
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
 import { viewportRectangle, inverseLinear, viewportDelta, caretFromGlyphs, dragMotion } from '../src/pdf/edit-geometry.ts'
@@ -150,3 +151,24 @@ assert.deepEqual(duplicatedImage.pixels,im.pixels)
 assert.ok(Math.abs(duplicatedImage.bounds[1]-im.bounds[1]-60)<.1)
 assert.deepEqual(withImage,imageBefore)
 console.log('modificadores de arrastre y duplicación nativa ok')
+
+
+// Synthetic SFNT directory tests licensing without distributing any font program.
+function sfnt(flags:number,version=4):Uint8Array {
+  const bytes=new Uint8Array(38),view=new DataView(bytes.buffer)
+  view.setUint32(0,0x00010000);view.setUint16(4,1)
+  view.setUint32(12,0x4f532f32);view.setUint32(20,28);view.setUint32(24,10)
+  view.setUint16(28,version);view.setUint16(36,flags)
+  return bytes
+}
+assert.equal(permitsFontEditing(readFontPermission(sfnt(0))),true)
+assert.equal(permitsFontEditing(readFontPermission(sfnt(8))),true)
+assert.equal(permitsFontEditing(readFontPermission(sfnt(4))),false)
+assert.equal(permitsFontEditing(readFontPermission(sfnt(2))),false)
+assert.equal(permitsFontEditing(readFontPermission(sfnt(0x208))),false)
+assert.equal(readFontPermission(sfnt(0x108)).noSubsetting,true)
+assert.equal(permitsFontEditing(readFontPermission(sfnt(12,2))),true)
+assert.equal(permitsFontEditing(readFontPermission(sfnt(12,4))),false)
+assert.equal(permitsFontEditing(readFontPermission(new Uint8Array(3))),false)
+assert.equal(analyzeFont(new Uint8Array(4)).hasGlyph('A'),false)
+console.log('permisos tipográficos ok')

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent, type MouseEvent } from 'react'
+import { fontPermissionLabel, permitsFontEditing } from '../pdf/font-engine'
 import { InlineTextEditor } from './InlineTextEditor'
 import { caretFromGlyphs, viewportDelta, dragMotion, type DragMotion } from '../pdf/edit-geometry'
 import type { VisualObject, EditInspectionModel } from '../hooks/useEditInspection'
@@ -35,7 +36,7 @@ export function EditStage({ model, pageCount, busy }: { model: EditInspectionMod
   function beginText(e:MouseEvent<HTMLButtonElement>,o:VisualObject) {
     e.stopPropagation()
     if(e.altKey||e.shiftKey||busy||!preview||preview.protected||preview.imageOnly||!sheet.current||o.type!==1||!o.text)return
-    if(!o.horizontal||/[\r\n]/.test(o.text))return
+    if(!o.horizontal||/[\r\n]/.test(o.text)||(o.embedded&&!permitsFontEditing(o.fontInfo)))return
     const rect=sheet.current.getBoundingClientRect()
     const caret=caretFromGlyphs(o.text,o.visualGlyphs??[],(e.clientX-rect.left)/rect.width,(e.clientY-rect.top)/rect.height,o.rect)
     drag.current=null;setOffset(null)
@@ -77,7 +78,7 @@ export function EditStage({ model, pageCount, busy }: { model: EditInspectionMod
   useEffect(()=>{if(drag.current&&drag.current.url!==preview?.url)cancelDrag()},[preview?.url])
 
   function startDrag(e:PointerEvent<HTMLButtonElement>,o:VisualObject) {
-    if(busy||preview?.protected||!preview||![1,2,3].includes(o.type)||e.button!==0)return
+    if(busy||preview?.protected||!preview||![1,2,3].includes(o.type)||e.button!==0||(o.type===1&&o.embedded&&!permitsFontEditing(o.fontInfo)))return
     e.stopPropagation()
     select(o.index)
     drag.current={index:o.index,x:e.clientX,y:e.clientY,pid:e.pointerId,url:preview.url,target:e.currentTarget,lastX:0,lastY:0,copy:false}
@@ -221,7 +222,8 @@ function ObjectControls({object,model,disabled}:{object:VisualObject;model:EditI
   const [imageError,setImageError]=useState('')
   const [decoding,setDecoding]=useState(false)
   const imageInput=useRef<HTMLInputElement>(null)
-  const locked=disabled||decoding
+  const fontLocked=object.type===1&&!!object.embedded&&!permitsFontEditing(object.fontInfo)
+  const locked=disabled||decoding||fontLocked
   const editable=[1,2,3].includes(object.type)
   if(!editable)return <p className="text-xs text-muted">Los grupos y sombreados todavía son de solo lectura.</p>
   const validTransform=[dx,dy,sx,sy,angle].every(v=>v.trim()!==''&&Number.isFinite(Number(v)))&&Number(sx)>0&&Number(sy)>0
@@ -248,9 +250,15 @@ function ObjectControls({object,model,disabled}:{object:VisualObject;model:EditI
   return <div className="space-y-3 border-t border-line pt-3">
     {object.type===1&&<section className="space-y-2">
       <h3 className={heading}>Tipografía</h3>
-      <p className="text-xs text-muted">{object.embedded?'Fuente original incrustada':'Fuente original'}</p>
+      <p className="text-xs text-muted">{object.embedded?'Fuente original incrustada':'Fuente original no incrustada'}</p>
+      {object.embedded&&<div className="rounded-lg border border-line bg-well p-2 text-xs">
+        <p className={fontLocked?'text-stamp':'text-muted'}>{fontPermissionLabel(object.fontInfo)}</p>
+        {object.fontInfo&&<p className="mt-1 text-muted">{object.fontInfo.format==='unknown'?'Formato no identificado':object.fontInfo.format}{object.fontInfo.unicodeCount!==undefined?' · '+object.fontInfo.unicodeCount+' caracteres Unicode disponibles':''}</p>}
+        {object.fontInfo?.noSubsetting&&<p className="mt-1 text-muted">No se permite crear subconjuntos nuevos.</p>}
+        {fontLocked&&<p className="mt-1 text-muted">La fuente se conserva sin modificar. No se instala ni se exporta por separado.</p>}
+      </div>}
       {effectiveSize!==undefined&&<label className="block text-xs text-muted">Tamaño (pt)<div className="mt-1 flex gap-2"><input className={inputClass} type="number" min="1" max="500" step=".1" value={fontSize} disabled={locked} onChange={e=>setFontSize(e.target.value)}/><button type="button" className={button} disabled={locked||!Number.isFinite(Number(fontSize))||Number(fontSize)<1||Number(fontSize)>500||Number(fontSize)===effectiveSize} onClick={()=>void model.apply({kind:'fontSize',index:object.index,size:Number(fontSize)},'Cambiar tamaño de texto')}>Aplicar</button></div></label>}
-      <p className="text-xs text-muted">{object.text&&object.horizontal&&!/[\r\n]/.test(object.text)?'Doble clic sobre el texto para escribir directamente en la página.':'Este objeto no admite todavía escritura directa (texto girado, compuesto o sin Unicode).'}</p>
+      <p className="text-xs text-muted">{fontLocked?'Fuente de solo lectura.':object.text&&object.horizontal&&!/[\r\n]/.test(object.text)?'Doble clic sobre el texto para escribir directamente en la página.':'Este objeto no admite todavía escritura directa (texto girado, compuesto o sin Unicode).'}</p>
     </section>}
     {(object.type===1||object.type===2)&&object.filled&&object.color&&<section>
       <h3 className={heading}>Relleno</h3>
@@ -277,6 +285,6 @@ function ObjectControls({object,model,disabled}:{object:VisualObject;model:EditI
       <button type="button" className={button} disabled={locked||!validTransform} onClick={()=>void model.apply({kind:'transform',index:object.index,dx:Number(dx),dy:Number(dy),sx:Number(sx)/100,sy:Number(sy)/100,angle:Number(angle)},'Transformar objeto')}>Aplicar transformación</button>
       <p className="text-xs text-muted">Y positivo hacia arriba. Arrastra con Shift para restringir el eje o con Alt para duplicar.</p>
     </section>
-    <button type="button" className={button+' text-stamp'} disabled={locked} onClick={()=>{if(window.confirm('¿Eliminar este objeto de la copia de trabajo?'))void model.apply({kind:'delete',index:object.index},'Eliminar objeto')}}>Eliminar objeto</button>
+    <button type="button" className={button+' text-stamp'} disabled={disabled||decoding} onClick={()=>{if(window.confirm('¿Eliminar este objeto de la copia de trabajo?'))void model.apply({kind:'delete',index:object.index},'Eliminar objeto')}}>Eliminar objeto</button>
   </div>
 }

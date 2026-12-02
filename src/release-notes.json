@@ -1,5 +1,17 @@
 [
   {
+    "version": "0.2.5",
+    "date": "2026-12-02",
+    "title": "Motor tipográfico y espacio de trabajo",
+    "added": [
+      "Fontkit analiza programas tipográficos incrustados y cobertura Unicode; permisos de edición mediante OS/2.fsType.",
+      "Limpiar espacio de trabajo: cierra los archivos, borra historial y resultados de la sesión y libera recursos temporales."
+    ],
+    "changed": [
+      "Las fuentes incrustadas no verificables o restringidas no se utilizan para editar sus objetos de texto. No se instalan ni se exportan fuentes independientes."
+    ]
+  },
+  {
     "version": "0.2.4",
     "date": "2026-12-02",
     "title": "Manipulación con modificadores",

@@ -38,6 +38,8 @@ interface DetailsPanelProps {
   canClearCuts: boolean
   onClearCuts: () => void
   onPick: () => void
+  canClearWorkspace: boolean
+  onClearWorkspace: () => void
   onMoveStart: () => void
   onMoveBefore: () => void
   onMoveAfter: () => void
@@ -82,6 +84,7 @@ export function DetailsPanel(props: DetailsPanelProps) {
           <h2 className="text-[11px] font-semibold tracking-[0.12em] text-gold uppercase">Archivo y flujo</h2>
           <div className="mt-1.5 inline-flex items-center gap-0.5 rounded-xl border-[1.5px] border-line bg-well px-1.5 py-1">
         <IconButton label="Importar" svg={actionIcons.importar} disabled={false} tip="below" onClick={props.onPick} />
+        <IconButton label="Limpiar espacio de trabajo" svg={actionIcons.limpiar} disabled={!props.canClearWorkspace} tip="below" preserveFocus onClick={props.onClearWorkspace} />
         <IconButton
           label={props.preparing ? 'Armando…' : props.prepareLabel}
           svg={actionIcons.preparar}
@@ -496,6 +499,7 @@ function IconButton({
   align = 'center',
   tone = 'default',
   tip = 'above',
+  preserveFocus = false,
 }: {
   label: string
   svg: string
@@ -504,6 +508,7 @@ function IconButton({
   align?: 'center' | 'end'
   tone?: 'default' | 'stamp' | 'ready'
   tip?: 'above' | 'below'
+  preserveFocus?: boolean
 }) {
   const place =
     align === 'end'
@@ -531,6 +536,7 @@ function IconButton({
         className={`grid h-[34px] w-[34px] place-items-center rounded-lg border border-transparent transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-stamp ${toneClass} ${
           disabled ? 'opacity-40' : ''
         }`}
+        onMouseDown={event=>{if(preserveFocus)event.preventDefault()}}
         onClick={() => {
           if (!disabled) onClick()
         }}

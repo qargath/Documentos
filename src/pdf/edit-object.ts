@@ -1,5 +1,6 @@
+import { analyzeFont, permitsFontEditing } from './font-engine.ts'
 import { missingFontCharacters } from './edit-fonts.ts'
-import { inspectLoadedPage, inspectPage, readBytes, withDocumentPage, withMemory, writeBytes, type Engine, type PdfObject } from './edit-inspection.ts'
+import { inspectLoadedPage, inspectPage, readBytes, readEmbeddedFont, withDocumentPage, withMemory, writeBytes, type Engine, type PdfObject } from './edit-inspection.ts'
 
 export type EditAction =
   | { kind:'text'; index:number; text:string }
@@ -115,6 +116,7 @@ export function editObject(e:Engine,bytes:Uint8Array,pageIndex:number,action:Edi
     originalObjects=info.objects
     const obj=e.FPDFPage_GetObject(page,item.index)
     ensure(obj,'El objeto ya no existe.')
+    if(item.type===1&&item.embedded&&action.kind!=='delete')ensure(permitsFontEditing(item.fontInfo),'La fuente incrustada no autoriza la edición o su permiso no es verificable. No se modificó la copia.')
     switch(action.kind) {
       case 'duplicate': {
         duplicateNative(e,bytes,doc,page,pageIndex,item,action.dx,action.dy)
@@ -128,7 +130,13 @@ export function editObject(e:Engine,bytes:Uint8Array,pageIndex:number,action:Edi
         // Search the actual font resource throughout the document, not just this fragment.
         // Unobserved glyphs are not assumed to exist: PDFium can map missing glyphs to fallback faces.
         if(e.FPDFFont_GetIsEmbedded(font)!==0) {
-          const missing=missingFontCharacters(e,doc,page,pageIndex,font,action.text)
+          const data=readEmbeddedFont(e,font)
+          const analysis=data?analyzeFont(data):undefined
+          ensure(analysis&&permitsFontEditing(analysis.info),'No se pudo verificar el permiso de edición de la fuente.')
+          // Fontkit checks the entire cmap; observed characters also cover PDF-specific encodings.
+          // The saved PDF must still round-trip exactly using the original font resource.
+          const candidates=[...new Set([...action.text])].filter(c=>!analysis.hasGlyph(c)).join('')
+          const missing=missingFontCharacters(e,doc,page,pageIndex,font,candidates)
           ensure(!missing.length,'No se pudieron verificar estos caracteres en la fuente incrustada: '+missing.slice(0,20).map(c=>JSON.stringify(c)).join(', ')+'. No se reemplazó la fuente.')
         }
         withMemory(e,(action.text.length+1)*2,p=>{
@@ -208,7 +216,7 @@ export function editObject(e:Engine,bytes:Uint8Array,pageIndex:number,action:Edi
     }
     if(action.kind==='text') {
       ensure(item.text===action.text,'El texto guardado no coincide. No se aplicó la edición.')
-      if(original.embedded) ensure(item.embedded&&item.font===original.font,'No se pudo verificar la conservación de la fuente incrustada. No se aplicó la edición.')
+      if(original.embedded) ensure(item.embedded&&item.font===original.font&&permitsFontEditing(item.fontInfo),'No se pudo verificar la conservación de la fuente incrustada. No se aplicó la edición.')
     }
     if(action.kind==='fill') ensure(item.color===action.color.toLowerCase(),'No se pudo verificar el relleno.')
     if(action.kind==='fontSize') ensure(item.size&&item.matrix&&Math.abs(item.size*Math.hypot(item.matrix[2],item.matrix[3])-action.size)<0.1,'No se pudo verificar el tamaño del texto.')
@@ -232,20 +240,9 @@ export function prepareTextDraft(e:Engine,bytes:Uint8Array,pageIndex:number,inde
     const obj=e.FPDFPage_GetObject(page,index)
     const font=e.FPDFTextObj_GetFont(obj)
     let fontData:Uint8Array|undefined
-    if(font) {
-      try {
-        fontData=withMemory(e,4,p=>{
-          e.pdfium.setValue(p,0,'i32')
-          if(!e.FPDFFont_GetFontData(font,0,0,p))return undefined
-          const length=e.pdfium.getValue(p,'i32')>>>0
-          if(!length||length>16*1024*1024)return undefined
-          return withMemory(e,length,q=>{
-            if(!e.FPDFFont_GetFontData(font,q,length,p))return undefined
-            if((e.pdfium.getValue(p,'i32')>>>0)!==length)return undefined
-            return readBytes(e,q,length)
-          })
-        })
-      }catch { /* A PDF font program is not always a browser-loadable font. */ }
+    if(item.embedded) {
+      ensure(permitsFontEditing(item.fontInfo),'La licencia de esta fuente no permite editarla o no se pudo verificar.')
+      try {fontData=readEmbeddedFont(e,font)}catch{/* unsupported program */}
     }
     ensure(e.FPDFPage_RemoveObject(page,obj),'No se pudo preparar la vista del texto.')
     e.FPDFPageObj_Destroy(obj)

@@ -1,4 +1,5 @@
 import { init, type WrappedPdfiumModule } from '@embedpdf/pdfium'
+import { analyzeFont, type FontInfo } from './font-engine.ts'
 
 export type PdfBounds = [number, number, number, number]
 export type PdfObject = {
@@ -11,6 +12,7 @@ export type PdfObject = {
   color?: string
   alpha?: number
   embedded?: boolean
+  fontInfo?: FontInfo
   stroke?: string
   strokeAlpha?: number
   strokeWidth?: number
@@ -57,6 +59,22 @@ export function readBytes(engine: Engine, ptr: number, length: number): Uint8Arr
   return Uint8Array.from({length}, (_,i) => engine.pdfium.getValue(ptr+i,'i8') & 255)
 }
 
+// Extract only the actual embedded program. Never treat a system substitute as
+// the document's font. No disk cache, installation, or standalone export.
+export function readEmbeddedFont(engine:Engine,font:number):Uint8Array|undefined {
+  if(!font||engine.FPDFFont_GetIsEmbedded(font)!==1)return undefined
+  return withMemory(engine,4,p=>{
+    engine.pdfium.setValue(p,0,'i32')
+    if(!engine.FPDFFont_GetFontData(font,0,0,p))return undefined
+    const size=engine.pdfium.getValue(p,'i32')>>>0
+    if(!size||size>16*1024*1024)return undefined
+    return withMemory(engine,size,q=>{
+      if(!engine.FPDFFont_GetFontData(font,q,size,p)||(engine.pdfium.getValue(p,'i32')>>>0)!==size)return undefined
+      return readBytes(engine,q,size)
+    })
+  })
+}
+
 export function withDocumentPage<T>(engine: Engine, bytes: Uint8Array, pageIndex: number, use: (doc: number, page: number) => T): T {
   if (!bytes.byteLength || !Number.isInteger(pageIndex) || pageIndex < 0) throw new Error('La página no es válida.')
   return withMemory(engine, bytes.byteLength, data => {
@@ -79,6 +97,7 @@ export function inspectLoadedPage(engine: Engine, doc: number, page: number): In
     const total=engine.FPDFPage_CountObjects(page)
     if (total<0) throw new Error('No se pudo enumerar el contenido de la página.')
     const objects: PdfObject[]=[]
+    const fonts=new Map<number,FontInfo|undefined>()
     let imageOnly=total>0
     for(let index=0; index<total; index++) {
       const handle=engine.FPDFPage_GetObject(page,index)
@@ -86,6 +105,15 @@ export function inspectLoadedPage(engine: Engine, doc: number, page: number): In
       const type=engine.FPDFPageObj_GetType(handle)
       if(type!==3) imageOnly=false
       const obj=readObject(engine,handle,index,type,textPage)
+      if(obj?.type===1&&obj.embedded) {
+        const font=engine.FPDFTextObj_GetFont(handle)
+        if(!fonts.has(font)) {
+          let info:FontInfo|undefined
+          try {const data=readEmbeddedFont(engine,font);if(data)info=analyzeFont(data).info}catch{/* unsupported program */}
+          fonts.set(font,info)
+        }
+        obj.fontInfo=fonts.get(font)
+      }
       if(obj) objects.push(obj)
     }
     // Gather the true character geometry once, associating it by native object handle.

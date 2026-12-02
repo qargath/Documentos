@@ -25,6 +25,11 @@ import { describeSplit, splitParts, summarizeParts } from './split'
 import { zipStore } from './zip'
 
 export default function App() {
+  const [session,setSession]=useState<{id:number;tool:ToolId}>({id:0,tool:'ordenar'})
+  return <Workspace key={session.id} initialTool={session.tool} onClear={tool=>setSession(previous=>({id:previous.id+1,tool}))}/>
+}
+
+function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolId)=>void}) {
   const [state, dispatch] = useReducer(docReducer, initialDoc)
   const pagesRef = useRef(state.pages)
   const filesRef = useRef(state.files)
@@ -48,7 +53,7 @@ export default function App() {
   const fresh = state.result?.signature === signature
   const beforeFirst = stayingBeforeFirst(state.pages, state.selectedIds)
   const stayingCount = state.pages.length - state.selectedIds.length
-  const [tool, setTool] = useState<ToolId>('ordenar')
+  const [tool, setTool] = useState<ToolId>(initialTool)
   const [notesOpen, setNotesOpen] = useState(false)
   const [cutAfter, setCutAfter] = useState<string[]>([])
   const [splitResult, setSplitResult] = useState<SplitBundle | null>(null)
@@ -864,6 +869,12 @@ export default function App() {
         )}
       </main>
       <DetailsPanel
+        canClearWorkspace={state.files.length>0&&state.phase==='idle'&&!inspection.mutating&&!bakingRef.current}
+        onClearWorkspace={()=>{
+          if(state.phase!=='idle'||inspection.mutating||bakingRef.current||!state.files.length)return
+          if((state.steps.length>1||inspection.drafting)&&!window.confirm('¿Limpiar el espacio de trabajo? Se descartarán las ediciones y el historial de esta sesión. Los originales no se modificarán.'))return
+          onClear(tool)
+        }}
         tool={tool}
         fileName={state.files.length > 1 ? `${state.files.length} archivos` : (state.files[0]?.name ?? null)}
         pageCount={state.pages.length}

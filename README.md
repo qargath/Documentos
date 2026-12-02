@@ -128,3 +128,7 @@ Haz doble clic sobre un objeto de texto horizontal de una línea. El cursor se s
 ### Modificadores de arrastre
 
 Arrastra para mover. Shift limita el desplazamiento al eje dominante del lienzo (horizontal o vertical); suéltalo para recuperar libertad sin terminar el arrastre. Alt duplica una vez que el desplazamiento supera el umbral de arrastre, aunque luego se suelte Alt. Shift + Alt combina ambos comportamientos. La guía punteada indica el destino, con un signo + para una copia. Escape o perder el foco cancela. Se confirma al soltar el mouse, como una sola acción del historial. Las copias nativas de texto, trazados e imágenes se verifican antes de entrar en caché; si no se pueden validar, no se aplica la acción.
+
+### Motor tipográfico y limpieza
+
+FontEngine usa PDFium para recuperar el programa de una fuente realmente incrustada, y @pdf-lib/fontkit para analizar su identidad y mapa Unicode. OS/2.fsType se verifica antes de editar o duplicar el objeto de texto; los permisos desconocidos o restrictivos no se interpretan como autorización. La fuente se usa solo en memoria; no se instala, descarga ni conserva entre documentos. El PDF guardado debe recuperar el texto solicitado con la fuente original. El permiso técnico no sustituye las condiciones de la licencia. El icono de papelera en Archivo y flujo limpia toda la sesión, conserva la herramienta activa y solicita confirmación si hay ediciones o un borrador. No elimina ningún archivo del disco.
