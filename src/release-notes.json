@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.2.9",
+    "date": "2026-12-02",
+    "title": "Muestra de imagen para pruebas",
+    "fixed": [
+      "La prueba de edición de imágenes abre una nueva instancia del PDF antes de dibujar la imagen, evitando la caché de contenido comprimido de PDF-lib tras un guardado previo. Se verifica la presencia, geometría y dimensiones de la imagen antes de editarla."
+    ]
+  },
+  {
     "version": "0.2.8",
     "date": "2026-12-02",
     "title": "Validación de límites de trazados",

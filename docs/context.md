@@ -116,3 +116,7 @@ Emscripten puede abortar en `_environ_get` / `stringToAscii` al copiar el nombre
 ### Límites de trazados (0.2.8)
 
 `FPDFPageObj_GetBounds` incluye la envolvente del contorno. La prueba de inspección usa un rectángulo con contorno de 1 pt, verifica su grosor y una expansión razonable de los cuatro límites; una segunda muestra sin contorno comprueba las coordenadas exactas. Se conservan las comprobaciones de desplazamiento y duplicación. No se modifica el comportamiento del motor ni se omite ninguna prueba. Pendiente verificar el WASM en el equipo Windows.
+
+### Muestra de imagen (0.2.9)
+
+PDF-lib 1.17.1 usa `PDFFlateStream.contentsCache` para serializar el contenido; `PDFContentStream.push` no invalida esa caché. No se debe añadir contenido a una página ya serializada y asumir que un segundo save incluye los nuevos operadores. La prueba carga los bytes originales mediante PDFDocument.load antes de drawImage, lo que crea un nuevo flujo de contenido. Verifica presencia, cantidad de objetos, límites y dimensiones de la imagen; conserva las pruebas de reemplazo, duplicación, detección de escaneos e inmutabilidad. Pendiente ejecutar la suite en Windows.
