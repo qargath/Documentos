@@ -12,6 +12,13 @@ El tema claro u oscuro vive en `localStorage` con la clave `documentos-tema`. Ca
 
 Funciones listas: Ordenar páginas, Dividir, Unir, Extraer páginas, Numerar páginas. Aparecen en la barra y aún no hacen nada: Comprimir, Convertir, Proteger.
 
+## Política inquebrantable: original de solo lectura
+
+- Los bytes importados son una fuente inmutable. No escribir sobre el archivo de origen ni ofrecer guardado sobre él, incluso si se dispone de un handle de escritura.
+- Trabajar en caché local o memoria, con copias independientes para toda operación mutante. No persistir PDF del cliente sin autorización ni enviarlo a servicios externos.
+- Toda exportación genera un archivo nuevo con nombre diferenciado; nunca reemplazar el original. El historial, deshacer y rehacer operan únicamente sobre las copias de trabajo.
+- Los motores de terceros reciben copias de los bytes cuando puedan modificarlos o transferir su buffer. Toda prueba de edición debe comprobar que la fuente permanece byte por byte intacta.
+
 ## Cómo correrla
 
 Windows nativo: Node.js 24 LTS recomendado (también Node.js 22.13+ de la rama 22), npm y Git disponibles en PATH. No se usa Docker.

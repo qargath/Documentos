@@ -2,6 +2,10 @@
 
 Document♥s trabaja tus PDF en este equipo. El archivo no se envía a ningún lado.
 
+## Política de documentos
+
+El PDF importado es de solo lectura. Todas las operaciones trabajan sobre datos temporales en memoria o caché local; la exportación siempre genera un PDF nuevo y nunca escribe, reemplaza ni modifica el archivo original. Esta regla también se aplica al editor, al historial y a cualquier función futura.
+
 ## Ejecutar en Windows
 
 Instala [Node.js 24 LTS](https://nodejs.org/) y Git si todavía no están disponibles en PATH. Se admite también Node.js 22 desde la versión 22.13.
