@@ -184,7 +184,7 @@ export function EditStage({ model, pageCount, busy }: { model: EditInspectionMod
                 onPointerUp={endDrag}
                 onPointerCancel={cancelDrag}
                 onLostPointerCapture={()=>{if(drag.current?.index===o.index)cancelDrag()}}
-                className={'absolute border focus-visible:outline-2 focus-visible:outline-stamp '+(selectedIndices.includes(o.index) ? 'z-10 border-stamp bg-stamp/15' : 'border-transparent hover:border-stamp hover:bg-stamp/10')}
+                className={'absolute border focus-visible:outline-2 focus-visible:outline-stamp '+(selectedIndices.includes(o.index) ? 'border-stamp bg-stamp/15' : 'border-transparent hover:border-stamp hover:bg-stamp/10')}
                 style={{ left:o.rect[0]*100+'%',top:o.rect[1]*100+'%',width:Math.max(.2,o.rect[2]*100)+'%',height:Math.max(.2,o.rect[3]*100)+'%',touchAction:'none',cursor:!busy&&!preview.protected&&[1,2,3].includes(o.type)?'move':'default',transform:undefined }}
               />
             ))}
