@@ -2,7 +2,21 @@
 
 Document♥s trabaja tus PDF en este equipo. El archivo no se envía a ningún lado.
 
-Abre el navegador en [http://localhost:4173](http://localhost:4173).
+## Ejecutar en Windows
+
+Instala [Node.js 24 LTS](https://nodejs.org/) y Git si todavía no están disponibles en PATH. Se admite también Node.js 22 desde la versión 22.13.
+
+Desde la raíz del repositorio:
+
+- `install.bat`: instalación inicial o reinstalación limpia de dependencias.
+- `start.bat`: comprueba las dependencias, instala solo si es necesario y abre [http://localhost:4173](http://localhost:4173).
+- `gitpull.bat`: actualiza `main` con fast-forward desde `origin`. También puedes usar `git pull --ff-only origin main`.
+
+No se necesita Docker, nginx, GHCR, etiquetas ni una Release. Vite recarga los cambios de interfaz durante el desarrollo; si cambian las dependencias, detén el servidor con Ctrl+C y vuelve a ejecutar `start.bat`. El puerto 4173 es fijo: si está ocupado, se informa del error en vez de cambiarlo silenciosamente.
+
+Si vienes de la instalación Docker anterior, ejecuta `docker compose down` **antes de actualizar el repositorio**, desde la carpeta que todavía contiene el Compose, para liberar el puerto. No se eliminan contenedores ni volúmenes automáticamente desde los scripts nativos.
+
+Las validaciones son independientes del arranque: `npm run check` y `npm run build`.
 
 ## La pantalla
 

@@ -10,6 +10,16 @@ export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(version),
   },
+  server: {
+    host: 'localhost',
+    port: 4173,
+    strictPort: true,
+  },
+  preview: {
+    host: 'localhost',
+    port: 4173,
+    strictPort: true,
+  },
   build: {
     target: 'es2022',
   },
