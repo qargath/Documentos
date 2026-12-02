@@ -32,7 +32,11 @@ export type Inspection = {
 export type Engine = WrappedPdfiumModule
 
 export async function createInspectionEngine(wasmBinary: ArrayBuffer): Promise<Engine> {
-  const engine = await init({ wasmBinary })
+  // Emscripten exposes thisProgram as the virtual POSIX environment entry "_".
+  // Its ASCII-only environment encoder aborts on Unicode Node script paths.
+  // This engine operates on memory buffers, so it needs no real executable path.
+  const options = { wasmBinary, thisProgram: './documentos-pdfium' }
+  const engine = await init(options)
   engine.PDFiumExt_Init()
   return engine
 }

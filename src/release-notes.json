@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.2.7",
+    "date": "2026-12-02",
+    "title": "Inicialización PDFium en rutas Unicode",
+    "fixed": [
+      "Se configura un nombre de programa virtual ASCII para evitar el fallo de inicialización de Emscripten en rutas que contienen caracteres Unicode, como Document♥s."
+    ]
+  },
+  {
     "version": "0.2.6",
     "date": "2026-12-02",
     "title": "Panel de edición organizado en pestañas",

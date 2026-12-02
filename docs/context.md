@@ -108,3 +108,7 @@ La función se ubica debajo de Proteger y usa la mesa, panel derecho de 360 px, 
 ### Pestañas del editor (0.2.6)
 
 DetailsPanel reutiliza TabButton, Shortcut y el mismo panel de historial para Ordenar páginas y Editar PDF. Cada herramienta conserva su pestaña activa de forma independiente; Editor es la pestaña inicial del editor. Las propiedades permanecen montadas al cambiar de pestaña. Se bloquea la navegación histórica durante borradores y operaciones en curso, también en el callback del workspace. Los atajos específicos se muestran únicamente en su pestaña, sin texto fijo sobre el lienzo.
+
+### Rutas Unicode (0.2.7)
+
+Emscripten puede abortar en `_environ_get` / `stringToAscii` al copiar el nombre de programa derivado de `process.argv[1]` a su entorno POSIX virtual. `createInspectionEngine` fija `thisProgram` a `./documentos-pdfium` (ASCII); no cambia rutas de Windows ni modifica el entorno del proceso. `check-editor.ts` fuerza una ruta de prueba con corazón durante la inicialización y restaura los argumentos después. Se debe validar en Windows con el WASM instalado.

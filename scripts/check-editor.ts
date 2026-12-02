@@ -20,7 +20,17 @@ assert.throws(()=>inverseLinear([0,0,0,0,0,0]))
 console.log('coordenadas del editor ok')
 
 const wasm = new Uint8Array(readFileSync(new URL('../node_modules/@embedpdf/pdfium/dist/pdfium.wasm', import.meta.url)))
-const engine = await createInspectionEngine(wasm.buffer)
+// Regression: Windows installations may have Unicode paths, e.g. Document♥s.
+const originalArgv=process.argv.slice()
+const engine=await (async()=>{
+  try {
+    process.argv[1]='D:/SCRIPTS/Document♥s/scripts/check-editor.ts'
+    return await createInspectionEngine(wasm.buffer)
+  } finally {
+    process.argv.splice(0,process.argv.length,...originalArgv)
+  }
+})()
+console.log('inicialización de PDFium con ruta Unicode ok')
 const doc = await PDFDocument.create()
 const font = await doc.embedFont(StandardFonts.Helvetica)
 const sheet = doc.addPage([400,300])
