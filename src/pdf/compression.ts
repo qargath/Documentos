@@ -86,7 +86,7 @@ export async function compressPdf(bytes:Uint8Array,settings:CompressionSettings,
   let streams=0,images=0,skipped=0,note:string|undefined
   const entries=doc.context.enumerateIndirectObjects()
   const imageEntries:{ref:PDFRef;stream:PDFRawStream;image:ImageCandidate}[]=[]
-  for(const [ref,obj] of entries) {
+  if(settings.mode==='images')for(const [ref,obj] of entries) {
     if(!(obj instanceof PDFRawStream))continue
     if(getName(obj.dict,'Subtype')==='/Image') {
       const image=candidate(obj)
@@ -105,7 +105,8 @@ export async function compressPdf(bytes:Uint8Array,settings:CompressionSettings,
       const [width,height]=compressionDimensions(image.width,image.height,Math.max(...matches.map(p=>p.widthPt)),Math.max(...matches.map(p=>p.heightPt)),settings.dpi)
       try {
         const jpeg=await encode(image,width,height,settings.quality)
-        if(!jpeg||jpeg.length+64>=image.raw.length){skipped++;continue}
+        const originalSize=image.filter==='raw'?Math.min(image.raw.length,doc.context.flateStream(image.raw).getContents().length+40):image.raw.length
+        if(!jpeg||jpeg.length+64>=originalSize){skipped++;continue}
         const dict=stream.dict.clone()
         dict.set(name('Filter'),name('DCTDecode'))
         dict.set(name('Width'),PDFNumber.of(width))

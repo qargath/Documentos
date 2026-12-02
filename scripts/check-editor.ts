@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { compressPdf } from '../src/pdf/compression.ts'
+import { placements } from '../src/pdf/compression-placements.ts'
 import fontkit from '@pdf-lib/fontkit'
 import { readFontPermission, permitsFontEditing, analyzeFont } from '../src/pdf/font-engine.ts'
 import { readFileSync } from 'node:fs'
@@ -304,3 +306,13 @@ assert.equal(formPage.isolated,false)
 assert.equal(formPage.pageIndex,1)
 assert.equal(formPage.bytes,formBytes)
 console.log('caché por página, armado diferido y compatibilidad ok')
+
+
+const compressedNative=await compressPdf(withImage,{mode:'lossless',dpi:300,quality:.85})
+assert.ok(compressedNative.after<=compressedNative.before)
+assert.deepEqual(inspectPage(engine,compressedNative.bytes,0),inspectPage(engine,withImage,0))
+assert.deepEqual(withImage,imageBefore)
+const imagePlacements=placements(engine,withImage,new Set(Array.from({length:4096},(_,i)=>i+1)))
+assert.ok(imagePlacements)
+assert.ok(imagePlacements.some(p=>Math.abs(p.widthPt-50)<.01&&Math.abs(p.heightPt-50)<.01),'La matriz de una imagen debe representar su tamaño colocado en puntos.')
+console.log('compresión: conservación de objetos y resolución colocada ok')

@@ -809,6 +809,8 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
             hint={
               editing
                 ? 'Abre un PDF digital. Selecciona el texto, las imágenes y los objetos gráficos originales de cada página. Sin OCR.'
+                : compressing
+                ? 'Abre un PDF para comprimirlo localmente sin cambiar el original.'
                 : merging
                 ? 'Suelta los PDF. Aquí los ordenas enteros. En Ordenar páginas ves cada hoja.'
                 : splitting

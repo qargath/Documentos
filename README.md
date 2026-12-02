@@ -111,7 +111,7 @@ En el pie de la barra, la pestaña de la izquierda muestra la versión. Al abrir
 
 ## Lo que todavía no está
 
-Comprimir, Convertir y Proteger aparecen en la lista, pero aún no se pueden usar.
+Convertir y Proteger aparecen en la lista, pero aún no se pueden usar.
 
 Un PDF con contraseña no se puede abrir.
 
@@ -142,3 +142,7 @@ Arrastra desde un espacio vacío para seleccionar objetos por recuadro (intersec
 ### Edición por página
 
 El editor abre bajo demanda una copia de trabajo de una página compatible. Cada acción registra solo su revisión; las demás páginas y los bytes del PDF original se comparten por referencia en el historial. Se conservan hasta tres copias fuente de páginas visitadas en memoria. Preparar reconstruye el contenido y los recursos editados en el PDF completo cuando se conserva el orden; unir, dividir, extraer y numerar usan las revisiones correspondientes. Los documentos con formularios, anotaciones, capas u otras estructuras especiales mantienen la ruta anterior. No se generan miniaturas globales en el editor. El PDF original nunca cambia.
+
+## Comprimir
+
+El modo sin pérdida comprime flujos sin filtro y reempaqueta objetos sin recomprimir los datos ya filtrados. El modo Optimizar imágenes permite perfiles de 96, 150, 300, 600 y 1200 DPI, dimensiones originales y calidad JPEG. Solo modifica imágenes RGB de 8 bits compatibles, con dimensiones físicas verificables mediante PDFium. No cambia máscaras, CMYK, perfiles ICC ni imágenes con estructuras no compatibles; los documentos con formularios, anotaciones, capas o formas complejas omiten la optimización de imágenes. No rasteriza páginas. Preparar compara los bytes de entrada del documento de trabajo con la copia resultante; si no es más pequeña, devuelve la entrada. La vista compara una página bajo demanda. Descargar guarda un archivo nuevo; Aplicar al workspace agrega una revisión al historial, deshacible, y unifica varios archivos previa confirmación. No se admiten PDF firmados o con campos de firma. Todo es local.

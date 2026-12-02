@@ -156,7 +156,13 @@ export function DetailsPanel(props: DetailsPanelProps) {
           <MergePanel files={props.mergeFiles} onShift={props.onShiftMergeFile} onRemove={props.onRemoveMergeFile} />
         </div>
       ) : props.tool === 'comprimir' ? (
-        <div className="mt-4 min-h-0 flex-1 overflow-y-auto pr-1">{props.compressionDesk}</div>
+        <div className="mt-4 flex min-h-0 flex-1 flex-col gap-3">
+          <div className="flex items-center gap-1 rounded-xl border border-line bg-well px-1.5 py-1">
+            <IconButton label="Deshacer (Ctrl+Z)" svg={actionIcons.deshacer} disabled={!props.canUndo} onClick={props.onUndo}/>
+            <IconButton label="Rehacer (Ctrl+Mayús+Z)" svg={actionIcons.rehacer} disabled={!props.canRedo} onClick={props.onRedo}/>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto pr-1">{props.compressionDesk}</div>
+        </div>
       ) : props.tool === 'extraer' ? (
         <ExtractPanel pages={props.pages} selectedIds={props.selectedIds} pageCount={props.pageCount} />
       ) : props.tool === 'numerar' ? (

@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.2.13",
+    "date": "2026-12-02",
+    "title": "Comprimir PDF",
+    "added": [
+      "Compresión sin pérdida de flujos no comprimidos y reempaquetado de objetos.",
+      "Optimización opcional de imágenes RGB compatibles, con perfiles de pantalla e impresión a 300, 600 y 1200 DPI y calidad JPEG ajustable.",
+      "Comparación de peso real y vista por página antes y después. Descarga independiente o aplicación al workspace con un paso de historial."
+    ],
+    "changed": [
+      "La compresión no rasteriza páginas ni cambia los archivos importados. Si no hay ahorro, conserva los bytes de entrada."
+    ]
+  },
+  {
     "version": "0.2.12",
     "date": "2026-12-02",
     "title": "Caché de edición por página",

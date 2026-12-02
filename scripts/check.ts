@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { PDFDocument } from 'pdf-lib'
+import { PDFDocument, PDFName, PDFRawStream, PDFArray, decodePDFRawStream } from 'pdf-lib'
+import { compressPdf, compressionDimensions } from '../src/pdf/compression.ts'
 import { selectedInOrder } from '../src/extract.ts'
 import { edgeSide, placeNumber, planNumbers, previewAnchor, previewSpan, spotFor } from '../src/numbering.ts'
 import { idsInside, marqueeSelection } from '../src/marquee.ts'
@@ -258,3 +259,36 @@ async function widths(pdf: Uint8Array) {
   const document = await PDFDocument.load(pdf)
   return document.getPages().map((page) => page.getWidth())
 }
+
+
+assert.deepEqual(compressionDimensions(2400,1200,288,144,300),[1200,600])
+assert.deepEqual(compressionDimensions(600,300,288,144,300),[600,300])
+assert.deepEqual(compressionDimensions(2400,1200,288,144,0),[2400,1200])
+assert.deepEqual(compressionDimensions(2400,1200,576,144,150),[1200,600])
+const largeDoc=await PDFDocument.create()
+const largePage=largeDoc.addPage([400,300])
+const operators=new TextEncoder().encode('q\n'+'% uncompressed test stream\n'.repeat(15000)+'1 0 0 rg\n20 20 40 50 re f\nQ\n')
+const stream=largeDoc.context.stream(operators)
+const streamRef=largeDoc.context.register(stream)
+largePage.node.set(PDFName.of('Contents'),streamRef)
+const big=await largeDoc.save({useObjectStreams:false,updateFieldAppearances:false})
+const unchanged=big.slice()
+const smaller=await compressPdf(big,{mode:'lossless',dpi:300,quality:.85})
+assert.ok(smaller.after<smaller.before)
+assert.equal(smaller.streams,1)
+const saved=await PDFDocument.load(smaller.bytes)
+assert.equal(saved.getPageCount(),1)
+assert.deepEqual(saved.getPage(0).getSize(),{width:400,height:300})
+const contents=saved.context.lookup(saved.getPage(0).node.get(PDFName.of('Contents')))
+const compressedStream=contents instanceof PDFArray?saved.context.lookup(contents.get(0)):contents
+assert.ok(compressedStream instanceof PDFRawStream)
+assert.deepEqual(decodePDFRawStream(compressedStream).decode(),operators)
+assert.deepEqual(big,unchanged)
+const again=await compressPdf(smaller.bytes,{mode:'lossless',dpi:300,quality:.85})
+assert.ok(again.after<=again.before)
+const signatureDoc=await PDFDocument.create()
+signatureDoc.addPage()
+signatureDoc.catalog.set(PDFName.of('Perms'),signatureDoc.context.obj({}))
+const signedBytes=await signatureDoc.save()
+await assert.rejects(()=>compressPdf(signedBytes,{mode:'lossless',dpi:300,quality:.85}),/firmados/)
+console.log('compresión sin pérdida y dimensiones de imágenes ok')
