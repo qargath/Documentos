@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { PDFDocument } from 'pdf-lib'
 import { selectedInOrder } from '../src/extract.ts'
-import { edgeSide, placeNumber, planNumbers } from '../src/numbering.ts'
+import { edgeSide, placeNumber, planNumbers, previewAnchor, previewSpan, spotFor } from '../src/numbering.ts'
 import { idsInside, marqueeSelection } from '../src/marquee.ts'
 import { moveGroup, placeGroup, stayingBeforeFirst } from '../src/order.ts'
 import { describeSplit, equalCutIndexes, everyCutIndexes, splitParts } from '../src/split.ts'
@@ -84,6 +84,32 @@ assert.equal(edgeSide('interno', 1), 'right')
 assert.deepEqual(placeNumber('pie', 0.5, 0, 612, 792, 20, 12), { x: 296, y: 15 })
 assert.equal(placeNumber('externo', 0, 0, 612, 792, 20, 12).x > 500, true)
 assert.equal(placeNumber('externo', 0, 1, 612, 792, 20, 12).x < 40, true)
+assert.equal(previewSpan(8, 612, 792, 306, 396), 4)
+assert.equal(previewSpan(16, 612, 792, 306, 396), 8)
+assert.equal(previewSpan(8, 0, 792, 306, 396), 0)
+assert.equal(spotFor('pie', 0.5, 'centro'), 'abajo-centro')
+assert.equal(spotFor('cabecera', 0, 'interno'), 'arriba-adentro')
+assert.equal(spotFor('cabecera', 0, 'externo'), 'arriba-afuera')
+assert.equal(spotFor('pie', 0, 'interno'), 'abajo-adentro')
+assert.equal(spotFor('pie', 0, 'externo'), 'abajo-afuera')
+assert.equal(spotFor('externo', 0, 'externo'), null)
+assert.equal(spotFor('externo', 0.25, 'externo'), 'externo-alto')
+assert.equal(spotFor('externo', 0.5, 'externo'), 'externo-centro')
+assert.equal(spotFor('externo', 0.75, 'externo'), 'externo-bajo')
+assert.equal(spotFor('externo', 1, 'externo'), null)
+assert.equal(placeNumber('externo', 0.25, 0, 612, 792, 20, 12).y > placeNumber('externo', 0.75, 0, 612, 792, 20, 12).y, true)
+assert.equal(placeNumber('pie', 0, 0, 612, 792, 20, 12, 'interno').x < 40, true)
+assert.equal(placeNumber('pie', 0, 1, 612, 792, 20, 12, 'interno').x > 500, true)
+assert.equal(placeNumber('cabecera', 0, 0, 612, 792, 20, 12, 'externo').x > 500, true)
+assert.equal(placeNumber('cabecera', 0, 1, 612, 792, 20, 12, 'externo').x < 40, true)
+assert.equal(spotFor('interno', 0.5, 'centro'), null)
+assert.equal(previewAnchor('cabecera', 0, 0).left, '8%')
+assert.equal(previewAnchor('cabecera', 0.5, 0).left, '50%')
+assert.equal(previewAnchor('pie', 1, 0).left, '92%')
+assert.equal(previewAnchor('cabecera', 0, 0, 'interno').left, '8%')
+assert.equal(previewAnchor('cabecera', 0, 1, 'interno').left, '92%')
+assert.equal(previewAnchor('pie', 0, 0, 'externo').left, '92%')
+assert.equal(previewAnchor('pie', 0, 1, 'externo').left, '8%')
 
 const historyPages = (order: number[]): PageItem[] => order.map((sourceIndex) => ({ id: String(sourceIndex), sourceIndex }))
 let history = reducer(initialState, {

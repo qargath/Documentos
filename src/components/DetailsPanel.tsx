@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { PartSummary } from '../split'
 import type { HistoryStep, PageItem } from '../state'
 import { actionIcons, atajosIcon, Icon, originalIcon, toolIcons } from './icons'
@@ -48,6 +48,7 @@ interface DetailsPanelProps {
   onGoto: (index: number) => void
   onPrepare: () => void
   onDownload: () => void
+  numberDesk?: ReactNode
 }
 
 export function DetailsPanel(props: DetailsPanelProps) {
@@ -147,12 +148,14 @@ export function DetailsPanel(props: DetailsPanelProps) {
       ) : props.tool === 'extraer' ? (
         <ExtractPanel pages={props.pages} selectedIds={props.selectedIds} pageCount={props.pageCount} />
       ) : props.tool === 'numerar' ? (
-        <section className="mt-4">
-          <h2 className="text-[11px] font-semibold tracking-[0.12em] text-gold uppercase">Copia numerada</h2>
-          <p className="mt-2 text-sm text-muted">
-            Preparar arma un PDF nuevo. El archivo abierto queda igual.
-          </p>
-        </section>
+        props.numberDesk ? (
+          <div className="mt-4 min-h-0 flex-1 overflow-y-auto pr-1">{props.numberDesk}</div>
+        ) : (
+          <section className="mt-4">
+            <h2 className="text-[11px] font-semibold tracking-[0.12em] text-gold uppercase">Copia numerada</h2>
+            <p className="mt-2 text-sm text-muted">Preparar arma un PDF nuevo. El archivo abierto queda igual.</p>
+          </section>
+        )
       ) : current.ready ? (
         <div className="mt-4 flex min-h-0 flex-1 flex-col">
           <section className="shrink-0">

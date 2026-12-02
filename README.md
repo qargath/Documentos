@@ -73,9 +73,9 @@ La mesa es la de Ordenar páginas. Las hojas no se arrastran ni cambian de lugar
 
 Hay dos caminos. Los dos descargan una copia. El PDF abierto no se modifica.
 
-**Automático** pregunta la posición, desde qué página empieza y en qué número. Por defecto es el pie, desde la página 1, empezando en 1, con Arial a 12 pt. El número va en todas las páginas desde esa. No pasa por las otras mesas.
+**Automático** pregunta la posición, desde qué página empieza y en qué número. Por defecto va abajo al centro, desde la página 1, empezando en 1, con Arial a 12 pt. El número va en todas las páginas desde esa. No pasa por las otras mesas.
 
-**Asistido** pregunta desde qué página y en qué número. Después ves todas las hojas y puedes quitar el número de algunas: esas páginas igual cuentan en la serie. En Inserción eliges Arial, Times New Roman, Garamond o Georgia, el tamaño, y acomodas el número en la cabecera, el pie, el borde interno o el borde externo. Cabecera y pie se mueven de izquierda a derecha. Los bordes, de arriba a abajo. Interno y externo cambian de lado entre páginas pares e impares. Luego ves todas las páginas con el número puesto y preparas la copia.
+**Asistido** pregunta desde qué página y en qué número. Después ves todas las hojas y puedes quitar el número de algunas: esas páginas igual cuentan en la serie. En Inserción la hoja ocupa el centro. En el panel derecho eliges un lugar fijo: arriba o abajo, adentro, al centro o afuera, o el lateral externo en tres alturas (alto, centro y bajo). Adentro y afuera cambian de lado entre páginas pares e impares, igual que el lateral externo. Ahí también eliges Arial, Times New Roman, Garamond o Georgia, y el tamaño. Luego ves todas las páginas con el número puesto y preparas la copia.
 
 ## Deshacer
 

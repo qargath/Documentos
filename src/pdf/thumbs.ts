@@ -7,7 +7,10 @@ export function loadPdf(bytes: Uint8Array) {
   return getDocument({ data: new Uint8Array(bytes) })
 }
 
-export async function renderThumb(pdf: PDFDocumentProxy, pageNumber: number): Promise<string> {
+export async function renderThumb(
+  pdf: PDFDocumentProxy,
+  pageNumber: number,
+): Promise<{ url: string; width: number; height: number }> {
   const page = await pdf.getPage(pageNumber)
   const base = page.getViewport({ scale: 1 })
   const viewport = page.getViewport({ scale: 280 / base.width })
@@ -23,5 +26,5 @@ export async function renderThumb(pdf: PDFDocumentProxy, pageNumber: number): Pr
   canvas.width = 0
   canvas.height = 0
   if (!blob) throw new Error('No pude dibujar la página.')
-  return URL.createObjectURL(blob)
+  return { url: URL.createObjectURL(blob), width: base.width, height: base.height }
 }

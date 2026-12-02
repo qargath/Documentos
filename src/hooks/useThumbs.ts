@@ -25,16 +25,16 @@ export function useThumbs(bytes: Uint8Array | null) {
       setUrls(Array.from({ length: total }, () => ''))
       for (let page = 1; page <= total; page += 1) {
         if (cancelled) return
-        const url = await renderThumb(pdf, page)
+        const shot = await renderThumb(pdf, page)
         if (cancelled) {
-          URL.revokeObjectURL(url)
+          URL.revokeObjectURL(shot.url)
           return
         }
-        created.push(url)
+        created.push(shot.url)
         const index = page - 1
         setUrls((current) => {
           const next = current.slice()
-          next[index] = url
+          next[index] = shot.url
           return next
         })
       }

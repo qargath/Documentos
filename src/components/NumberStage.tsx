@@ -1,28 +1,28 @@
-import { useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import {
   NUMBER_FACES,
   NUMBER_SIZE,
+  NUMBER_SPOTS,
   edgeSide,
   faceCss,
   planNumbers,
   previewAnchor,
+  previewSpan,
+  spotFor,
+  type NumberBind,
   type NumberFace,
+  type NumberSpot,
   type NumberZone,
 } from '../numbering'
+import { paintNumber } from '../pdf/number'
 
 export type NumberMode = 'automatico' | 'asistido'
 export type NumberStep = 'modo' | 'config' | 'seleccion' | 'insercion' | 'previa'
 
-const zones: { id: NumberZone; label: string }[] = [
-  { id: 'cabecera', label: 'Cabecera' },
-  { id: 'pie', label: 'Pie' },
-  { id: 'interno', label: 'Borde interno' },
-  { id: 'externo', label: 'Borde externo' },
-]
-
 export function NumberStage({
   pages,
   thumbs,
+  boxes,
   cardWidth,
   step,
   mode,
@@ -30,22 +30,24 @@ export function NumberStage({
   startAt,
   zone,
   align,
+  bind,
   size,
   face,
   excluded,
+  facing,
   sampleId,
   onMode,
   onFromPage,
   onStartAt,
   onZone,
   onAlign,
-  onSize,
-  onFace,
+  onBind,
   onToggle,
   onStep,
 }: {
   pages: { id: string }[]
   thumbs: string[]
+  boxes: { width: number; height: number }[]
   cardWidth: number
   step: NumberStep
   mode: NumberMode | null
@@ -53,24 +55,24 @@ export function NumberStage({
   startAt: number
   zone: NumberZone
   align: number
+  bind: NumberBind
   size: number
   face: NumberFace
   excluded: string[]
+  facing: boolean
   sampleId: string | null
   onMode: (mode: NumberMode) => void
   onFromPage: (value: number) => void
   onStartAt: (value: number) => void
   onZone: (zone: NumberZone) => void
   onAlign: (value: number) => void
-  onSize: (value: number) => void
-  onFace: (face: NumberFace) => void
+  onBind: (bind: NumberBind) => void
   onToggle: (id: string) => void
   onStep: (step: NumberStep) => void
 }) {
   const hidden = new Set(pages.flatMap((page, index) => (excluded.includes(page.id) ? [index] : [])))
   const marks = planNumbers(pages.length, fromPage, startAt, hidden)
   const sampleIndex = Math.max(0, pages.findIndex((page) => page.id === sampleId))
-  const [facing, setFacing] = useState(false)
   const opposite = pages.findIndex((_, index) => index !== sampleIndex && index % 2 !== sampleIndex % 2)
   const shownIndex = facing && opposite >= 0 ? opposite : sampleIndex
 
@@ -106,20 +108,18 @@ export function NumberStage({
         {mode === 'automatico' ? (
           <fieldset>
             <legend className="text-[11px] font-semibold tracking-[0.12em] text-gold uppercase">Posición</legend>
-            <div className="mt-2 grid grid-cols-2 gap-2">
-              {zones.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  aria-pressed={zone === item.id}
-                  className={`rounded-xl border px-3 py-3 text-sm ${
-                    zone === item.id ? 'border-stamp bg-stamp text-white' : 'border-line bg-raise text-ink hover:bg-well'
-                  }`}
-                  onClick={() => onZone(item.id)}
-                >
-                  {item.label}
-                </button>
-              ))}
+            <div className="mt-2">
+              <PlaceGrid
+                zone={zone}
+                align={align}
+                bind={bind}
+                pageIndex={Math.max(0, fromPage - 1)}
+                onPlace={(nextZone, nextAlign, nextBind) => {
+                  onZone(nextZone)
+                  onAlign(nextAlign)
+                  onBind(nextBind)
+                }}
+              />
             </div>
           </fieldset>
         ) : null}
@@ -214,109 +214,21 @@ export function NumberStage({
   }
 
   if (step === 'insercion') {
-    const sideNote =
-      zone === 'interno' || zone === 'externo'
-        ? edgeSide(zone, shownIndex) === 'right'
-          ? 'En esta página el número queda a la derecha.'
-          : 'En esta página el número queda a la izquierda.'
-        : zone === 'cabecera'
-          ? 'Muévelo de izquierda a derecha en la cabecera.'
-          : 'Muévelo de izquierda a derecha en el pie.'
     return (
-      <section className="mx-auto flex max-w-3xl flex-col gap-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <StepBack label="Páginas" onClick={() => onStep('seleccion')} />
-          <button
-            type="button"
-            className="rounded-xl bg-stamp px-4 py-2 text-sm font-semibold text-white"
-            onClick={() => onStep('previa')}
-          >
-            Ver todas las páginas
-          </button>
-        </div>
-        <header>
-          <h2 className="font-display text-2xl">Inserción</h2>
-          <p className="mt-1 text-sm text-muted">{sideNote} {face}. El original no cambia.</p>
-        </header>
-        <div className="flex flex-wrap gap-2">
-          {zones.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              aria-pressed={zone === item.id}
-              className={`rounded-xl border px-3 py-2 text-sm ${
-                zone === item.id ? 'border-stamp bg-stamp text-white' : 'border-line bg-raise text-ink hover:bg-well'
-              }`}
-              onClick={() => onZone(item.id)}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-        <div className="flex flex-wrap items-center gap-4">
-          <label className="flex items-center gap-2 text-sm text-ink">
-            Tipografía
-            <select
-              aria-label="Tipografía"
-              value={face}
-              className="rounded-lg border border-line bg-raise px-2 py-1"
-              style={{ fontFamily: faceCss(face) }}
-              onChange={(event) => {
-                const next = NUMBER_FACES.find((item) => item === event.target.value)
-                if (next) onFace(next)
-              }}
-            >
-              {NUMBER_FACES.map((item) => (
-                <option key={item} value={item} style={{ fontFamily: faceCss(item) }}>
-                  {item}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="flex items-center gap-2 text-sm text-ink">
-            Tamaño
-            <input
-              type="number"
-              min={8}
-              max={72}
-              value={size}
-              className="w-16 rounded-lg border border-line bg-raise px-2 py-1"
-              onChange={(event) => onSize(clampInt(event.target.value, 8, 72, NUMBER_SIZE))}
-            />
-          </label>
-        </div>
-        {opposite >= 0 ? (
-          <div className="flex gap-2">
-            <button
-              type="button"
-              aria-pressed={!facing}
-              className={`rounded-lg border px-3 py-1.5 text-sm ${facing ? 'border-line bg-raise' : 'border-stamp bg-stamp text-white'}`}
-              onClick={() => setFacing(false)}
-            >
-              Esta página
-            </button>
-            <button
-              type="button"
-              aria-pressed={facing}
-              className={`rounded-lg border px-3 py-1.5 text-sm ${facing ? 'border-stamp bg-stamp text-white' : 'border-line bg-raise'}`}
-              onClick={() => setFacing(true)}
-            >
-              La de enfrente
-            </button>
-          </div>
-        ) : null}
+      <div className="h-full min-h-0 w-full flex-1 [container-type:size]">
         <SheetBoard
           thumb={thumbs[shownIndex] ?? ''}
+          pageWidth={boxes[shownIndex]?.width ?? 0}
+          pageHeight={boxes[shownIndex]?.height ?? 0}
           zone={zone}
           align={align}
+          bind={bind}
           pageIndex={shownIndex}
           label={String(marks[shownIndex]?.consumed ?? startAt)}
           size={size}
           face={face}
-          onAlign={onAlign}
-          onZone={onZone}
         />
-      </section>
+      </div>
     )
   }
 
@@ -334,21 +246,15 @@ export function NumberStage({
           const mark = marks[index]
           return (
             <li key={page.id} className="rounded-2xl border border-line bg-card p-2">
-              <span className="relative block aspect-[3/4] overflow-hidden rounded-xl bg-[#f4efe6]">
-                {thumbs[index] ? (
-                  <img src={thumbs[index]} alt="" className="h-full w-full object-contain" draggable={false} />
-                ) : (
-                  <span className="block h-full w-full animate-pulse bg-[#efe6da]" />
-                )}
-                {mark?.shown != null ? (
-                  <span
-                    className="absolute rounded-sm bg-[#f7f4ee] px-1 leading-none font-medium text-[#211c18]"
-                    style={{ ...previewAnchor(zone, align, index), fontFamily: faceCss(face), fontSize: 13 }}
-                  >
-                    {mark.shown}
-                  </span>
-                ) : null}
-              </span>
+              <PreviewSheet
+                thumb={thumbs[index] ?? ''}
+                pageWidth={boxes[index]?.width ?? 0}
+                pageHeight={boxes[index]?.height ?? 0}
+                text={mark?.shown != null ? String(mark.shown) : ''}
+                size={size}
+                face={face}
+                anchor={previewAnchor(zone, align, index, bind)}
+              />
               <span className="mt-2 block text-center text-sm text-muted">
                 {mark?.shown != null ? `Número ${mark.shown}` : mark?.consumed != null ? 'Sin número' : 'Sin numerar'}
               </span>
@@ -362,129 +268,311 @@ export function NumberStage({
 
 function SheetBoard({
   thumb,
+  pageWidth,
+  pageHeight,
   zone,
   align,
+  bind,
   pageIndex,
   label,
   size,
   face,
-  onAlign,
-  onZone,
 }: {
   thumb: string
+  pageWidth: number
+  pageHeight: number
   zone: NumberZone
   align: number
+  bind: NumberBind
   pageIndex: number
   label: string
   size: number
   face: NumberFace
-  onAlign: (value: number) => void
-  onZone: (zone: NumberZone) => void
 }) {
-  const bandRef = useRef<HTMLDivElement>(null)
-  const horizontal = zone === 'cabecera' || zone === 'pie'
-  const side = zone === 'interno' || zone === 'externo' ? edgeSide(zone, pageIndex) : null
-
-  function move(clientX: number, clientY: number) {
-    const band = bandRef.current
-    if (!band) return
-    const rect = band.getBoundingClientRect()
-    if (rect.width < 1 || rect.height < 1) return
-    const next = horizontal ? (clientX - rect.left) / rect.width : (clientY - rect.top) / rect.height
-    onAlign(Math.min(1, Math.max(0, next)))
-  }
-
-  const bandClass =
-    zone === 'cabecera'
-      ? 'top-0 right-0 left-0 h-[12%]'
-      : zone === 'pie'
-        ? 'right-0 bottom-0 left-0 h-[12%]'
-        : side === 'left'
-          ? 'top-0 bottom-0 left-0 w-[12%]'
-          : 'top-0 right-0 bottom-0 w-[12%]'
-
+  const frameRef = useRef<HTMLDivElement>(null)
+  const frame = useFrameSize(frameRef)
+  const ratio = pageWidth > 0 && pageHeight > 0 ? pageHeight / pageWidth : 4 / 3
   return (
-    <div className="grid place-items-center rounded-3xl bg-well px-6 py-8">
-      <div className="relative aspect-[3/4] w-full max-w-[420px] overflow-hidden rounded-sm bg-[#f7f4ee] shadow-[0_16px_40px_rgba(40,28,16,0.16)]">
+    <div className="flex h-full w-full items-center justify-center">
+      <div
+        ref={frameRef}
+        className="relative max-w-full overflow-hidden bg-[#f7f4ee] shadow-[0_16px_40px_rgba(40,28,16,0.16)]"
+        style={{
+          aspectRatio: pageWidth > 0 && pageHeight > 0 ? `${pageWidth} / ${pageHeight}` : '3 / 4',
+          height: `min(100cqh, calc(100cqw * ${ratio}))`,
+        }}
+      >
         {thumb ? <img src={thumb} alt="" className="h-full w-full object-contain" draggable={false} /> : null}
-        <ZoneGuide label="Cabecera" className="top-0 right-0 left-0 h-[12%]" active={zone === 'cabecera'} onPick={() => onZone('cabecera')} />
-        <ZoneGuide label="Pie" className="right-0 bottom-0 left-0 h-[12%]" active={zone === 'pie'} onPick={() => onZone('pie')} />
-        <ZoneGuide
-          label={sideLabel('left', zone, pageIndex)}
-          className="top-0 bottom-0 left-0 w-[12%]"
-          active={side === 'left'}
-          onPick={() => onZone(zoneOnSide('left', pageIndex))}
+        <NumberGlyph
+          text={label}
+          size={size}
+          face={face}
+          pageWidth={pageWidth}
+          pageHeight={pageHeight}
+          frameWidth={frame.width}
+          frameHeight={frame.height}
+          className="absolute bg-[#f7f4ee]"
+          style={previewAnchor(zone, align, pageIndex, bind)}
         />
-        <ZoneGuide
-          label={sideLabel('right', zone, pageIndex)}
-          className="top-0 right-0 bottom-0 w-[12%]"
-          active={side === 'right'}
-          onPick={() => onZone(zoneOnSide('right', pageIndex))}
-        />
-        <div ref={bandRef} className={`absolute ${bandClass}`}>
-          <button
-            type="button"
-            className="absolute cursor-grab touch-none rounded-sm bg-[#f7f4ee] px-1.5 leading-none font-medium text-[#211c18] active:cursor-grabbing"
-            style={{
-              left: horizontal ? `${align * 100}%` : '50%',
-              top: horizontal ? '50%' : `${align * 100}%`,
-              transform: 'translate(-50%, -50%)',
-              fontFamily: faceCss(face),
-              fontSize: Math.max(16, size),
+      </div>
+    </div>
+  )
+}
+
+export function NumberDesk({
+  pages,
+  sampleId,
+  facing,
+  zone,
+  align,
+  bind,
+  face,
+  size,
+  onFacing,
+  onZone,
+  onAlign,
+  onBind,
+  onFace,
+  onSize,
+  onStep,
+}: {
+  pages: { id: string }[]
+  sampleId: string | null
+  facing: boolean
+  zone: NumberZone
+  align: number
+  bind: NumberBind
+  face: NumberFace
+  size: number
+  onFacing: (facing: boolean) => void
+  onZone: (zone: NumberZone) => void
+  onAlign: (value: number) => void
+  onBind: (bind: NumberBind) => void
+  onFace: (face: NumberFace) => void
+  onSize: (value: number) => void
+  onStep: (step: NumberStep) => void
+}) {
+  const sampleIndex = Math.max(0, pages.findIndex((page) => page.id === sampleId))
+  const opposite = pages.findIndex((_, index) => index !== sampleIndex && index % 2 !== sampleIndex % 2)
+  const shownIndex = facing && opposite >= 0 ? opposite : sampleIndex
+  const mirrored = zone === 'externo' ? 'externo' : bind === 'centro' ? null : bind
+  const side = mirrored ? edgeSide(mirrored, shownIndex) : null
+  return (
+    <div className="flex flex-col gap-5">
+      <section>
+        <DeskHead title="Ubicación" hint="Dónde irá el número" />
+        <div className="mt-2">
+          <PlaceGrid
+            zone={zone}
+            align={align}
+            bind={bind}
+            pageIndex={shownIndex}
+            onPlace={(nextZone, nextAlign, nextBind) => {
+              onZone(nextZone)
+              onAlign(nextAlign)
+              onBind(nextBind)
             }}
-            aria-label={`Número ${label}. Arrástralo dentro de la zona.`}
-            onPointerDown={(event) => {
-              event.preventDefault()
-              event.currentTarget.setPointerCapture(event.pointerId)
-              move(event.clientX, event.clientY)
-            }}
-            onPointerMove={(event) => {
-              if (!event.currentTarget.hasPointerCapture(event.pointerId)) return
-              move(event.clientX, event.clientY)
+          />
+        </div>
+        {side ? (
+          <p className="mt-2 text-xs text-muted">
+            En esta página queda a la {side === 'right' ? 'derecha' : 'izquierda'}. En la de enfrente, al otro lado.
+          </p>
+        ) : null}
+      </section>
+      {opposite >= 0 ? (
+        <section>
+          <DeskHead title="Páginas enfrentadas" hint="Pliego de libro" />
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              aria-pressed={!facing}
+              className={`rounded-xl border px-3 py-2 text-sm ${facing ? 'border-line bg-raise' : 'border-stamp bg-stamp text-white'}`}
+              onClick={() => onFacing(false)}
+            >
+              Esta página
+            </button>
+            <button
+              type="button"
+              aria-pressed={facing}
+              className={`rounded-xl border px-3 py-2 text-sm ${facing ? 'border-stamp bg-stamp text-white' : 'border-line bg-raise'}`}
+              onClick={() => onFacing(true)}
+            >
+              La de enfrente
+            </button>
+          </div>
+          <p className="mt-2 text-xs text-muted">
+            Página {shownIndex + 1}, {shownIndex % 2 === 0 ? 'impar' : 'par'}.
+          </p>
+        </section>
+      ) : null}
+      <section>
+        <DeskHead title="Estilo y fuente" hint={face} />
+        <div className="mt-2 grid grid-cols-[1fr_5.5rem] gap-2">
+          <select
+            aria-label="Tipografía"
+            value={face}
+            className="rounded-xl border border-line bg-raise px-3 py-2 text-sm"
+            style={{ fontFamily: faceCss(face) }}
+            onChange={(event) => {
+              const next = NUMBER_FACES.find((item) => item === event.target.value)
+              if (next) onFace(next)
             }}
           >
-            {label}
-          </button>
+            {NUMBER_FACES.map((item) => (
+              <option key={item} value={item} style={{ fontFamily: faceCss(item) }}>
+                {item}
+              </option>
+            ))}
+          </select>
+          <label className="sr-only" htmlFor="tamano-numero">
+            Tamaño
+          </label>
+          <input
+            id="tamano-numero"
+            type="number"
+            min={8}
+            max={72}
+            aria-label="Tamaño en puntos"
+            value={size}
+            className="w-full rounded-xl border border-line bg-raise px-2 py-2 text-sm"
+            onChange={(event) => onSize(clampInt(event.target.value, 8, 72, NUMBER_SIZE))}
+          />
+        </div>
+      </section>
+      <div className="flex items-center justify-between gap-3">
+        <button type="button" className="text-sm text-muted underline" onClick={() => onStep('seleccion')}>
+          Páginas
+        </button>
+        <button
+          type="button"
+          className="rounded-xl bg-stamp px-4 py-2 text-sm font-semibold text-white"
+          onClick={() => onStep('previa')}
+        >
+          Ver todas las páginas
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function DeskHead({ title, hint }: { title: string; hint: string }) {
+  return (
+    <div className="flex items-baseline justify-between gap-3">
+      <h2 className="text-[11px] font-semibold tracking-[0.12em] text-gold uppercase">{title}</h2>
+      <p className="text-xs text-muted">{hint}</p>
+    </div>
+  )
+}
+
+function PlaceGrid({
+  zone,
+  align,
+  bind,
+  pageIndex,
+  onPlace,
+}: {
+  zone: NumberZone
+  align: number
+  bind: NumberBind
+  pageIndex: number
+  onPlace: (zone: NumberZone, align: number, bind: NumberBind) => void
+}) {
+  const active = spotFor(zone, align, bind)
+  const recto = pageIndex % 2 === 0
+  const groups = [
+    { id: 'arriba', title: 'Arriba' },
+    { id: 'abajo', title: 'Abajo' },
+  ] as const
+  return (
+    <div className="space-y-3">
+      {groups.map((group) => {
+        const spots = NUMBER_SPOTS.filter((spot) => spot.group === group.id)
+        const adentro = spots.find((spot) => spot.bind === 'interno')
+        const centro = spots.find((spot) => spot.bind === 'centro')
+        const afuera = spots.find((spot) => spot.bind === 'externo')
+        const row = recto ? [adentro, centro, afuera] : [afuera, centro, adentro]
+        return (
+          <div key={group.id}>
+            <p className="mb-1 text-xs text-muted">{group.title}</p>
+            <div className="grid grid-cols-3 gap-2">
+              {row.map((spot) =>
+                spot ? (
+                  <PlaceButton
+                    key={spot.id}
+                    spot={spot.id}
+                    pageIndex={pageIndex}
+                    pressed={active === spot.id}
+                    onPlace={onPlace}
+                  />
+                ) : null,
+              )}
+            </div>
+          </div>
+        )
+      })}
+      <div>
+        <p className="mb-1 text-xs text-muted">Lateral externo</p>
+        <div className="grid grid-cols-3 gap-2">
+          {NUMBER_SPOTS.filter((spot) => spot.group === 'externo').map((spot) => (
+            <PlaceButton key={spot.id} spot={spot.id} pageIndex={pageIndex} pressed={active === spot.id} onPlace={onPlace} />
+          ))}
         </div>
       </div>
     </div>
   )
 }
 
-function ZoneGuide({
-  label,
-  className,
-  active,
-  onPick,
+function PlaceButton({
+  spot,
+  pageIndex,
+  pressed,
+  onPlace,
 }: {
-  label: string
-  className: string
-  active: boolean
-  onPick: () => void
+  spot: NumberSpot
+  pageIndex: number
+  pressed: boolean
+  onPlace: (zone: NumberZone, align: number, bind: NumberBind) => void
 }) {
+  const item = NUMBER_SPOTS.find((entry) => entry.id === spot)
+  if (!item) return null
   return (
     <button
       type="button"
-      aria-label={label}
-      className={`absolute border border-dashed ${className} ${active ? 'border-stamp bg-stamp/10' : 'border-[#c8bba8]'}`}
-      onClick={onPick}
-    />
+      aria-pressed={pressed}
+      aria-label={item.label}
+      className={`flex flex-col items-center gap-1 rounded-xl border px-1 py-2 text-[11px] leading-tight ${
+        pressed ? 'border-stamp bg-stamp text-white' : 'border-line bg-raise text-ink hover:bg-well'
+      }`}
+      onClick={() => onPlace(item.zone, item.align, item.bind)}
+    >
+      <PlaceMark spot={item.id} pageIndex={pageIndex} />
+      <span>{item.short}</span>
+    </button>
   )
 }
 
-function sideLabel(side: 'left' | 'right', zone: NumberZone, pageIndex: number) {
-  if (zone !== 'interno' && zone !== 'externo') {
-    return side === 'left' ? 'Borde izquierdo' : 'Borde derecho'
+function PlaceMark({ spot, pageIndex }: { spot: NumberSpot; pageIndex: number }) {
+  const outer = edgeSide('externo', pageIndex) === 'left' ? 3 : 22
+  const inner = edgeSide('interno', pageIndex) === 'left' ? 4 : 17
+  const mark: Record<NumberSpot, { x: number; y: number; w: number; h: number }> = {
+    'arriba-adentro': { x: inner, y: 4, w: 7, h: 3 },
+    'arriba-centro': { x: 10.5, y: 4, w: 7, h: 3 },
+    'arriba-afuera': { x: outer === 3 ? 4 : 17, y: 4, w: 7, h: 3 },
+    'abajo-adentro': { x: inner, y: 29, w: 7, h: 3 },
+    'abajo-centro': { x: 10.5, y: 29, w: 7, h: 3 },
+    'abajo-afuera': { x: outer === 3 ? 4 : 17, y: 29, w: 7, h: 3 },
+    'externo-alto': { x: outer, y: 10.5, w: 3, h: 3.5 },
+    'externo-centro': { x: outer, y: 16.5, w: 3, h: 3.5 },
+    'externo-bajo': { x: outer, y: 22.5, w: 3, h: 3.5 },
   }
-  const here = edgeSide(zone, pageIndex)
-  if (here === side) return zone === 'interno' ? 'Borde interno' : 'Borde externo'
-  return zone === 'interno' ? 'Borde externo' : 'Borde interno'
-}
-
-function zoneOnSide(side: 'left' | 'right', pageIndex: number): NumberZone {
-  const internoLeft = edgeSide('interno', pageIndex) === 'left'
-  if (side === 'left') return internoLeft ? 'interno' : 'externo'
-  return internoLeft ? 'externo' : 'interno'
+  const box = mark[spot]
+  return (
+    <svg viewBox="0 0 28 36" className="h-8 w-6" aria-hidden="true">
+      <rect x="1.5" y="1.5" width="25" height="33" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      <rect x={box.x} y={box.y} width={box.w} height={box.h} rx="0.6" fill="currentColor" />
+    </svg>
+  )
 }
 
 function ModeCard({ title, text, onClick }: { title: string; text: string; onClick: () => void }) {
@@ -534,6 +622,129 @@ function Field({
       />
     </label>
   )
+}
+
+function PreviewSheet({
+  thumb,
+  pageWidth,
+  pageHeight,
+  text,
+  size,
+  face,
+  anchor,
+}: {
+  thumb: string
+  pageWidth: number
+  pageHeight: number
+  text: string
+  size: number
+  face: NumberFace
+  anchor: { left: string; top: string; transform: string }
+}) {
+  const frameRef = useRef<HTMLSpanElement>(null)
+  const frame = useFrameSize(frameRef)
+  return (
+    <span
+      ref={frameRef}
+      className="relative block overflow-hidden rounded-xl bg-[#f4efe6]"
+      style={{ aspectRatio: pageWidth > 0 && pageHeight > 0 ? `${pageWidth} / ${pageHeight}` : '3 / 4' }}
+    >
+      {thumb ? <img src={thumb} alt="" className="h-full w-full object-contain" draggable={false} /> : (
+        <span className="block h-full w-full animate-pulse bg-[#efe6da]" />
+      )}
+      {text ? (
+        <NumberGlyph
+          text={text}
+          size={size}
+          face={face}
+          pageWidth={pageWidth}
+          pageHeight={pageHeight}
+          frameWidth={frame.width}
+          frameHeight={frame.height}
+          className="absolute bg-[#f7f4ee]"
+          style={anchor}
+        />
+      ) : null}
+    </span>
+  )
+}
+
+function NumberGlyph({
+  text,
+  size,
+  face,
+  pageWidth,
+  pageHeight,
+  frameWidth,
+  frameHeight,
+  className,
+  style,
+  label,
+  onPointerDown,
+  onPointerMove,
+}: {
+  text: string
+  size: number
+  face: NumberFace
+  pageWidth: number
+  pageHeight: number
+  frameWidth: number
+  frameHeight: number
+  className: string
+  style: { left: string; top: string; transform: string }
+  label?: string
+  onPointerDown?: (event: ReactPointerEvent<HTMLButtonElement>) => void
+  onPointerMove?: (event: ReactPointerEvent<HTMLButtonElement>) => void
+}) {
+  const glyph = useMemo(() => paintNumber(text, size, face), [text, size, face])
+  const width = previewSpan(glyph.width, pageWidth, pageHeight, frameWidth, frameHeight)
+  const height = previewSpan(glyph.height, pageWidth, pageHeight, frameWidth, frameHeight)
+  const pad = previewSpan(2, pageWidth, pageHeight, frameWidth, frameHeight)
+  if (width <= 0 || height <= 0) return null
+  const box = {
+    ...style,
+    boxSizing: 'border-box' as const,
+    width: width + pad * 2,
+    height: height + pad * 2,
+    padding: pad,
+  }
+  const image = <img src={glyph.url} alt="" draggable={false} style={{ width, height, display: 'block' }} />
+  if (!onPointerDown) {
+    return (
+      <span className={className} style={box}>
+        {image}
+      </span>
+    )
+  }
+  return (
+    <button
+      type="button"
+      className={`rounded-sm p-0 ${className}`}
+      style={box}
+      aria-label={label}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+    >
+      {image}
+    </button>
+  )
+}
+
+function useFrameSize(ref: { current: HTMLElement | null }) {
+  const [box, setBox] = useState({ width: 0, height: 0 })
+  useEffect(() => {
+    const node = ref.current
+    if (!node) return
+    const read = () => {
+      const next = { width: node.clientWidth, height: node.clientHeight }
+      setBox((prev) => (prev.width === next.width && prev.height === next.height ? prev : next))
+    }
+    read()
+    const observer = new ResizeObserver(read)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [ref])
+  return box
 }
 
 function clampInt(text: string, min: number, max: number, fallback: number) {

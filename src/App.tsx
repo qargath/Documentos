@@ -1,6 +1,6 @@
 import { useEffect, useReducer, useRef, useState, type PointerEvent } from 'react'
 import { DetailsPanel } from './components/DetailsPanel'
-import { NumberStage, type NumberMode, type NumberStep } from './components/NumberStage'
+import { NumberDesk, NumberStage, type NumberMode, type NumberStep } from './components/NumberStage'
 import { FileDeck } from './components/FileDeck'
 import { PageGrid } from './components/PageGrid'
 import { ReleaseNotesView } from './components/ReleaseNotes'
@@ -13,7 +13,7 @@ import { useMergeThumbs } from './hooks/useMergeThumbs'
 import { useThumbs } from './hooks/useThumbs'
 import { idsInside, marqueeSelection, type Rect } from './marquee'
 import { describeMerge, filesInOrder, groupedPages, intactFileOrder, pagesInFileOrder, sameMergePages } from './merge'
-import { NUMBER_FACE, NUMBER_SIZE, planNumbers, type NumberFace, type NumberZone } from './numbering'
+import { NUMBER_FACE, NUMBER_SIZE, planNumbers, spotFor, NUMBER_SPOTS, type NumberBind, type NumberFace, type NumberZone } from './numbering'
 import { stampNumbers } from './pdf/number'
 import { moveGroup, placeGroup, stayingBeforeFirst } from './order'
 import { mergePdfs } from './pdf/merge'
@@ -57,10 +57,12 @@ export default function App() {
   const [numberStart, setNumberStart] = useState(1)
   const [numberZone, setNumberZone] = useState<NumberZone>('pie')
   const [numberAlign, setNumberAlign] = useState(0.5)
+  const [numberBind, setNumberBind] = useState<NumberBind>('centro')
   const [numberSize, setNumberSize] = useState(NUMBER_SIZE)
   const [numberFace, setNumberFace] = useState<NumberFace>(NUMBER_FACE)
   const [numberExcluded, setNumberExcluded] = useState<string[]>([])
   const [numberSample, setNumberSample] = useState<string | null>(null)
+  const [numberFacing, setNumberFacing] = useState(false)
   const [numberResult, setNumberResult] = useState<ExtractBundle | null>(null)
   const toolRef = useRef(tool)
   const notesRef = useRef(notesOpen)
@@ -84,7 +86,7 @@ export default function App() {
   const extracting = tool === 'extraer'
   const numbering = tool === 'numerar'
   const numberFromPage = Math.min(Math.max(1, numberFrom), Math.max(state.pages.length, 1))
-  const numberAlignNow = numberMode === 'automatico' ? 0.5 : numberAlign
+  const numberAlignNow = numberAlign
   const numberSizeNow = numberMode === 'automatico' ? NUMBER_SIZE : numberSize
   const numberFaceNow = numberMode === 'automatico' ? NUMBER_FACE : numberFace
   const numberHidden = numberMode === 'asistido' ? numberExcluded : []
@@ -95,6 +97,7 @@ export default function App() {
     numberStart,
     numberZone,
     numberAlignNow,
+    numberBind,
     numberSizeNow,
     numberFaceNow,
     numberHidden,
@@ -105,6 +108,9 @@ export default function App() {
   const extractReady = extractSignature !== '' && extractResult?.signature === extractSignature
   const manyFiles = state.files.length > 1
   const thumbList = state.pages.map((page) => docThumbs.urls[page.fileId]?.[page.sourceIndex] ?? '')
+  const numberBoxes = state.pages.map(
+    (page) => docThumbs.boxes[page.fileId]?.[page.sourceIndex] ?? { width: 0, height: 0 },
+  )
   const fileIndex = new Map(state.files.map((file, index) => [file.id, index]))
   const fileNameOf = new Map(state.files.map((file) => [file.id, fileTitle(file.name)]))
   const selectedFileIndex = state.files.findIndex((file) => file.id === state.selectedIds[0])
@@ -486,10 +492,12 @@ export default function App() {
     setNumberStart(1)
     setNumberZone('pie')
     setNumberAlign(0.5)
+    setNumberBind('centro')
     setNumberSize(NUMBER_SIZE)
     setNumberFace(NUMBER_FACE)
     setNumberExcluded([])
     setNumberSample(null)
+    setNumberFacing(false)
     setNumberResult(null)
   }
 
@@ -499,6 +507,7 @@ export default function App() {
     if (mode === 'automatico') {
       setNumberZone('pie')
       setNumberAlign(0.5)
+      setNumberBind('centro')
       setNumberSize(NUMBER_SIZE)
       setNumberFace(NUMBER_FACE)
       setNumberExcluded([])
@@ -529,20 +538,20 @@ export default function App() {
     if (!numberMode || filesRef.current.length === 0 || pagesRef.current.length === 0) return
     const pages = pagesRef.current
     const fromPage = Math.min(Math.max(1, numberFrom), Math.max(pages.length, 1))
-    const align = numberMode === 'automatico' ? 0.5 : numberAlign
+    const align = numberAlign
     const size = numberMode === 'automatico' ? NUMBER_SIZE : numberSize
     const face = numberMode === 'automatico' ? NUMBER_FACE : numberFace
     const excluded = numberMode === 'asistido' ? numberExcluded : []
     const hidden = new Set(pages.flatMap((page, index) => (excluded.includes(page.id) ? [index] : [])))
     const marks = planNumbers(pages.length, fromPage, numberStart, hidden)
-    const signature = numberKey(pages, numberMode, fromPage, numberStart, numberZone, align, size, face, excluded)
+    const signature = numberKey(pages, numberMode, fromPage, numberStart, numberZone, align, numberBind, size, face, excluded)
     dispatch({ type: 'start', phase: 'building' })
     try {
       const merged = await mergePdfs(filesRef.current, pages)
       const bytes = await stampNumbers(
         merged,
         marks.map((mark) => ({ text: mark.shown == null ? null : String(mark.shown) })),
-        { zone: numberZone, align, size, face },
+        { zone: numberZone, align, bind: numberBind, size, face },
       )
       setNumberResult({ signature, bytes })
       dispatch({ type: 'idle' })
@@ -679,8 +688,12 @@ export default function App() {
       <main
         id="trabajo"
         ref={mainRef}
-        className={`min-w-0 flex-1 px-6 ${
-          splitting && state.pages.length > 0 ? 'flex min-h-0 flex-col overflow-hidden pt-6 pb-4' : 'overflow-y-auto py-6'
+        className={`min-w-0 flex-1 ${
+          numbering && numberStep === 'insercion' && state.pages.length > 0
+            ? 'flex min-h-0 flex-col overflow-hidden px-8 py-8'
+            : splitting && state.pages.length > 0
+              ? 'flex min-h-0 flex-col overflow-hidden px-6 pt-6 pb-4'
+              : 'overflow-y-auto px-6 py-6'
         }`}
         onPointerDown={onShellPointerDown}
         onPointerMove={onShellPointerMove}
@@ -740,6 +753,7 @@ export default function App() {
           <NumberStage
             pages={state.pages}
             thumbs={thumbList}
+            boxes={numberBoxes}
             cardWidth={cardWidth}
             step={numberStep}
             mode={numberMode}
@@ -747,17 +761,18 @@ export default function App() {
             startAt={numberStart}
             zone={numberZone}
             align={numberAlignNow}
+            bind={numberBind}
             size={numberSizeNow}
             face={numberFaceNow}
             excluded={numberHidden}
+            facing={numberFacing}
             sampleId={numberSample}
             onMode={chooseNumberMode}
             onFromPage={setNumberFrom}
             onStartAt={setNumberStart}
             onZone={setNumberZone}
             onAlign={setNumberAlign}
-            onSize={setNumberSize}
-            onFace={setNumberFace}
+            onBind={setNumberBind}
             onToggle={toggleNumberPage}
             onStep={goNumberStep}
           />
@@ -835,7 +850,18 @@ export default function App() {
                 : extracting
                   ? extractStatus(extractPages.length, extractReady)
                   : numbering
-                    ? numberStatus(numberMode, numberStep, numberFromPage, numberStart, numberFaceNow, numberReady, state.pages.length)
+                    ? numberStatus(
+                        numberMode,
+                        numberStep,
+                        numberFromPage,
+                        numberStart,
+                        numberZone,
+                        numberAlignNow,
+                        numberBind,
+                        numberFaceNow,
+                        numberReady,
+                        state.pages.length,
+                      )
                     : orderStatus
         }
         error={state.error}
@@ -899,6 +925,27 @@ export default function App() {
           void (numbering ? prepareNumber() : extracting ? prepareExtract() : splitting ? prepareSplit() : prepare())
         }
         onDownload={numbering ? downloadNumber : extracting ? downloadExtract : splitting ? downloadSplit : download}
+        numberDesk={
+          numbering && numberMode === 'asistido' && numberStep === 'insercion' ? (
+            <NumberDesk
+              pages={state.pages}
+              sampleId={numberSample}
+              facing={numberFacing}
+              zone={numberZone}
+              align={numberAlign}
+              bind={numberBind}
+              face={numberFace}
+              size={numberSize}
+              onFacing={setNumberFacing}
+              onZone={setNumberZone}
+              onAlign={setNumberAlign}
+              onBind={setNumberBind}
+              onFace={setNumberFace}
+              onSize={setNumberSize}
+              onStep={goNumberStep}
+            />
+          ) : null
+        }
       />
       </>
       )}
@@ -1092,11 +1139,12 @@ function numberKey(
   startAt: number,
   zone: NumberZone,
   align: number,
+  bind: NumberBind,
   size: number,
   face: NumberFace,
   excluded: string[],
 ) {
-  return [docSignature(pages), mode, fromPage, startAt, zone, align, size, face, excluded.join(',')].join('#')
+  return [docSignature(pages), mode, fromPage, startAt, zone, align, bind, size, face, excluded.join(',')].join('#')
 }
 
 function numberStatus(
@@ -1104,6 +1152,9 @@ function numberStatus(
   step: NumberStep,
   fromPage: number,
   startAt: number,
+  zone: NumberZone,
+  align: number,
+  bind: NumberBind,
   face: NumberFace,
   ready: boolean,
   pageCount: number,
@@ -1118,7 +1169,10 @@ function numberStatus(
   }
   if (step === 'config') return `La serie empieza en la página ${fromPage}, con el número ${startAt}.`
   if (step === 'seleccion') return 'Quita el número donde no quieras verlo. Esa página igual cuenta.'
-  if (step === 'insercion') return `Acomoda el número en la cabecera, el pie o un borde. ${face}.`
+  if (step === 'insercion') {
+    const place = NUMBER_SPOTS.find((spot) => spot.id === spotFor(zone, align, bind))
+    return place ? `El número va ${place.label}. ${face}.` : `Elige dónde va el número. ${face}.`
+  }
   return 'Revisa los números en cada página. Luego prepara la copia.'
 }
 

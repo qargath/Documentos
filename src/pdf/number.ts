@@ -1,10 +1,10 @@
 import { PDFDocument, rgb } from 'pdf-lib'
-import { faceCss, placeNumber, type NumberFace, type NumberZone } from '../numbering'
+import { faceCss, placeNumber, type NumberBind, type NumberFace, type NumberZone } from '../numbering'
 
 export async function stampNumbers(
   bytes: Uint8Array,
   marks: { text: string | null }[],
-  placement: { zone: NumberZone; align: number; size: number; face: NumberFace },
+  placement: { zone: NumberZone; align: number; bind: NumberBind; size: number; face: NumberFace },
 ): Promise<Uint8Array> {
   const source = await PDFDocument.load(bytes, { updateMetadata: false })
   const output = await PDFDocument.create()
@@ -24,6 +24,7 @@ export async function stampNumbers(
       page.getHeight(),
       glyph.width,
       glyph.height,
+      placement.bind,
     )
     const pad = 2
     page.drawRectangle({
@@ -58,11 +59,11 @@ function glyphOf(
 }
 
 async function embedGlyph(doc: PDFDocument, text: string, size: number, face: NumberFace) {
-  const glyph = paintGlyph(text, size, face)
+  const glyph = paintNumber(text, size, face)
   return { image: await doc.embedPng(glyph.bytes), width: glyph.width, height: glyph.height }
 }
 
-function paintGlyph(text: string, sizePt: number, face: NumberFace) {
+export function paintNumber(text: string, sizePt: number, face: NumberFace) {
   const scale = 8
   const canvas = document.createElement('canvas')
   const ctx = canvas.getContext('2d')
@@ -78,9 +79,9 @@ function paintGlyph(text: string, sizePt: number, face: NumberFace) {
   ctx.fillStyle = '#211c18'
   ctx.textBaseline = 'middle'
   ctx.fillText(text, scale / 2, heightPx / 2)
-  const data = canvas.toDataURL('image/png')
-  const raw = atob(data.slice(data.indexOf(',') + 1))
+  const url = canvas.toDataURL('image/png')
+  const raw = atob(url.slice(url.indexOf(',') + 1))
   const bytes = new Uint8Array(raw.length)
   for (let index = 0; index < raw.length; index += 1) bytes[index] = raw.charCodeAt(index)
-  return { bytes, width: widthPx / scale, height: heightPx / scale }
+  return { url, bytes, width: widthPx / scale, height: heightPx / scale }
 }
