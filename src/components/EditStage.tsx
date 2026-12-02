@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type PointerEvent, type MouseEvent } from 'react'
 import { fontPermissionLabel, permitsFontEditing } from '../pdf/font-policy'
 import { InlineTextEditor } from './InlineTextEditor'
-import { caretFromGlyphs, viewportDelta, dragMotion, type DragMotion } from '../pdf/edit-geometry'
+import { caretFromGlyphs, viewportDelta, dragMotion, toggleObjectSelection, type DragMotion } from '../pdf/edit-geometry'
 import type { VisualObject, EditInspectionModel } from '../hooks/useEditInspection'
+import { idsInside, marqueeSelection, type Rect } from '../marquee'
 import { actionIcons, Icon } from './icons'
 
 const types: Record<number, string> = { 1: 'Texto', 2: 'Trazado', 3: 'Imagen', 4: 'Sombreado', 5: 'Grupo' }
@@ -10,11 +11,14 @@ const button = 'rounded-lg border border-line bg-card px-3 py-1.5 text-sm hover:
 const heading = 'text-[11px] font-semibold tracking-[0.12em] text-gold uppercase'
 
 export function EditStage({ model, pageCount, busy }: { model: EditInspectionModel; pageCount: number; busy: boolean }) {
-  const { preview, error, loading, pageIndex, move, zoom, setZoom, selectedIndex, select } = model
+  const { preview, error, loading, pageIndex, move, zoom, setZoom, selectedIndices, select, setSelection } = model
   const scroll = useRef<HTMLDivElement>(null)
   const sheet = useRef<HTMLDivElement>(null)
-  const drag = useRef<{index:number;x:number;y:number;pid:number;url:string;target:HTMLButtonElement;lastX:number;lastY:number;copy:boolean}|null>(null)
-  const [offset,setOffset]=useState<({index:number}&DragMotion)|null>(null)
+  const drag = useRef<{index:number;indices:number[];x:number;y:number;pid:number;url:string;target:HTMLButtonElement;lastX:number;lastY:number;copy:boolean}|null>(null)
+  const [offset,setOffset]=useState<({indices:number[]}&DragMotion)|null>(null)
+  const band=useRef<{pid:number;x:number;y:number;base:number[];additive:boolean;active:boolean;target:HTMLDivElement;url:string}|null>(null)
+  const [bandRect,setBandRect]=useState<Rect|null>(null)
+  const latest=useRef(model);latest.current=model
   const [available, setAvailable] = useState(600)
   const [draft,setDraft]=useState<{url:string;object:VisualObject;caret:number}|null>(null)
   const activeDraft=draft&&draft.url===preview?.url?draft:null
@@ -35,7 +39,7 @@ export function EditStage({ model, pageCount, busy }: { model: EditInspectionMod
   ) : []
   function beginText(e:MouseEvent<HTMLButtonElement>,o:VisualObject) {
     e.stopPropagation()
-    if(e.altKey||e.shiftKey||busy||!preview||preview.protected||preview.imageOnly||!sheet.current||o.type!==1||!o.text)return
+    if(e.ctrlKey||e.metaKey||e.altKey||e.shiftKey||busy||!preview||preview.protected||preview.imageOnly||!sheet.current||o.type!==1||!o.text)return
     if(!o.horizontal||/[\r\n]/.test(o.text)||(o.embedded&&!permitsFontEditing(o.fontInfo)))return
     const rect=sheet.current.getBoundingClientRect()
     const caret=caretFromGlyphs(o.text,o.visualGlyphs??[],(e.clientX-rect.left)/rect.width,(e.clientY-rect.top)/rect.height,o.rect)
@@ -51,9 +55,43 @@ export function EditStage({ model, pageCount, busy }: { model: EditInspectionMod
     setOffset(null)
     if(d&&d.target.hasPointerCapture(d.pid))d.target.releasePointerCapture(d.pid)
   }
+  function cancelBand(restore:boolean) {
+    const d=band.current
+    band.current=null;setBandRect(null)
+    if(d) {
+      if(restore)latest.current.setSelection(d.base)
+      if(d.target.hasPointerCapture(d.pid))d.target.releasePointerCapture(d.pid)
+    }
+  }
+  function startBand(e:PointerEvent<HTMLDivElement>) {
+    if(busy||activeDraft||!preview||preview.imageOnly||e.button!==0||drag.current)return
+    if(e.target instanceof Element&&e.target.closest('button,input,textarea,select,a'))return
+    e.preventDefault()
+    band.current={pid:e.pointerId,x:e.clientX,y:e.clientY,base:[...selectedIndices],additive:e.ctrlKey||e.metaKey||e.shiftKey,active:false,target:e.currentTarget,url:preview.url}
+    e.currentTarget.setPointerCapture(e.pointerId)
+  }
+  function updateBand(e:PointerEvent<HTMLDivElement>) {
+    const d=band.current
+    if(!d||d.pid!==e.pointerId||!sheet.current||!preview||d.url!==preview.url)return
+    if(Math.hypot(e.clientX-d.x,e.clientY-d.y)<4&&!d.active)return
+    d.active=true
+    const rect={left:Math.min(d.x,e.clientX),top:Math.min(d.y,e.clientY),right:Math.max(d.x,e.clientX),bottom:Math.max(d.y,e.clientY)}
+    setBandRect(rect)
+    const box=sheet.current.getBoundingClientRect()
+    const hits=idsInside(objects.map(o=>({id:String(o.index),left:box.left+o.rect[0]*box.width,top:box.top+o.rect[1]*box.height,right:box.left+(o.rect[0]+o.rect[2])*box.width,bottom:box.top+(o.rect[1]+o.rect[3])*box.height})),rect)
+    setSelection(marqueeSelection(d.base.map(String),hits,d.additive).map(Number))
+  }
+  function endBand(e:PointerEvent<HTMLDivElement>) {
+    const d=band.current
+    if(!d||d.pid!==e.pointerId)return
+    if(Math.hypot(e.clientX-d.x,e.clientY-d.y)>=4||d.active)updateBand(e)
+    else if(!d.additive)setSelection([])
+    cancelBand(false)
+  }
   useEffect(()=>{
     // Abort rather than commit on lost focus, Escape or an obsolete page.
     function key(e:KeyboardEvent) {
+      if(e.key==='Escape'&&band.current){e.preventDefault();e.stopImmediatePropagation();cancelBand(true);return}
       const d=drag.current
       if(!d)return
       if(e.key==='Escape') {
@@ -63,9 +101,9 @@ export function EditStage({ model, pageCount, busy }: { model: EditInspectionMod
       if(e.key==='Alt')e.preventDefault()
       const motion=dragMotion(d.lastX,d.lastY,e.shiftKey,e.altKey,d.copy)
       d.copy=motion.duplicate
-      if(Math.hypot(d.lastX,d.lastY)>=4)setOffset({index:d.index,...motion})
+      if(Math.hypot(d.lastX,d.lastY)>=4)setOffset({indices:d.indices,...motion})
     }
-    function blur(){cancelDrag()}
+    function blur(){cancelDrag();cancelBand(true)}
     window.addEventListener('keydown',key,true)
     window.addEventListener('keyup',key,true)
     window.addEventListener('blur',blur)
@@ -75,13 +113,19 @@ export function EditStage({ model, pageCount, busy }: { model: EditInspectionMod
       window.removeEventListener('blur',blur)
     }
   },[])
-  useEffect(()=>{if(drag.current&&drag.current.url!==preview?.url)cancelDrag()},[preview?.url])
+  useEffect(()=>{if(drag.current&&drag.current.url!==preview?.url)cancelDrag();if(band.current&&band.current.url!==preview?.url)cancelBand(false)},[preview?.url])
 
   function startDrag(e:PointerEvent<HTMLButtonElement>,o:VisualObject) {
-    if(busy||preview?.protected||!preview||![1,2,3].includes(o.type)||e.button!==0||(o.type===1&&o.embedded&&!permitsFontEditing(o.fontInfo)))return
+    if(busy||!preview||e.button!==0||band.current)return
     e.stopPropagation()
-    select(o.index)
-    drag.current={index:o.index,x:e.clientX,y:e.clientY,pid:e.pointerId,url:preview.url,target:e.currentTarget,lastX:0,lastY:0,copy:false}
+    if(e.ctrlKey||e.metaKey)return
+    const indices=selectedIndices.includes(o.index)?[...selectedIndices]:[o.index]
+    setSelection(indices)
+    if(preview.protected||!indices.every(index=>{
+      const item=preview.objects.find(obj=>obj.index===index)
+      return item&&[1,2,3].includes(item.type)&&!(item.type===1&&item.embedded&&!permitsFontEditing(item.fontInfo))
+    }))return
+    drag.current={index:o.index,indices,x:e.clientX,y:e.clientY,pid:e.pointerId,url:preview.url,target:e.currentTarget,lastX:0,lastY:0,copy:false}
     e.currentTarget.setPointerCapture(e.pointerId)
   }
   function moveDrag(e:PointerEvent<HTMLButtonElement>) {
@@ -90,7 +134,7 @@ export function EditStage({ model, pageCount, busy }: { model: EditInspectionMod
     d.lastX=e.clientX-d.x;d.lastY=e.clientY-d.y
     const motion=dragMotion(d.lastX,d.lastY,e.shiftKey,e.altKey,d.copy)
     d.copy=motion.duplicate
-    if(Math.hypot(d.lastX,d.lastY)>=4)setOffset({index:d.index,...motion})
+    if(Math.hypot(d.lastX,d.lastY)>=4)setOffset({indices:d.indices,...motion})
     else setOffset(null)
   }
   function endDrag(e:PointerEvent<HTMLButtonElement>) {
@@ -102,10 +146,11 @@ export function EditStage({ model, pageCount, busy }: { model: EditInspectionMod
     if(busy||!preview||preview.url!==d.url||!sheet.current||Math.hypot(dx,dy)<4)return
     const box=sheet.current.getBoundingClientRect()
     const [pdfX,pdfY]=viewportDelta(motion.x,motion.y,preview.inverse,box.width,box.height,preview.width,preview.height)
-    if(motion.duplicate)void model.apply({kind:'duplicate',index:d.index,dx:pdfX,dy:pdfY},'Duplicar objeto')
+    if(d.indices.length>1)void model.apply({kind:'selection',indices:d.indices,dx:pdfX,dy:pdfY,duplicate:motion.duplicate},(motion.duplicate?'Duplicar ':'Mover ')+d.indices.length+' objetos')
+    else if(motion.duplicate)void model.apply({kind:'duplicate',index:d.index,dx:pdfX,dy:pdfY},'Duplicar objeto')
     else void model.apply({kind:'transform',index:d.index,dx:pdfX,dy:pdfY,sx:1,sy:1,angle:0},'Mover objeto')
   }
-  const ghost=offset?objects.find(o=>o.index===offset.index):undefined
+  const ghosts=offset?objects.filter(o=>offset.indices.includes(o.index)):[]
   return (
     <section className="flex min-h-0 flex-1 flex-col">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -121,48 +166,56 @@ export function EditStage({ model, pageCount, busy }: { model: EditInspectionMod
         </div>
       </div>
       {offset&&<p className="sr-only" role="status">{offset.duplicate?'Duplicando objeto':'Moviendo objeto'}</p>}
-      <div ref={scroll} className="min-h-0 flex-1 overflow-auto" onClick={() => select(null)}>
+      <div ref={scroll} className="min-h-0 flex-1 overflow-auto select-none" onPointerDown={startBand} onPointerMove={updateBand} onPointerUp={endBand} onPointerCancel={()=>cancelBand(true)} onLostPointerCapture={e=>{if(band.current?.pid===e.pointerId)cancelBand(true)}}>
         {preview ? (
-          <div ref={sheet} className="relative mx-auto my-2 overflow-hidden bg-white shadow-md" style={{ width, aspectRatio: preview.width / preview.height }} onClick={event => { event.stopPropagation(); select(null) }}>
+          <div ref={sheet} className="relative mx-auto my-2 overflow-hidden bg-white shadow-md" style={{ width, aspectRatio: preview.width / preview.height }}>
             <img className="absolute inset-0 h-full w-full select-none" draggable={false} src={preview.url} alt={'Página '+(pageIndex+1)} />
             {objects.map(o => (
               <button
                 key={o.index}
                 type="button"
                 aria-label={(types[o.type] ?? 'Objeto')+' '+(o.index+1)}
-                aria-pressed={selectedIndex===o.index}
+                aria-pressed={selectedIndices.includes(o.index)}
                 title={o.type===1&&o.text&&o.horizontal&&!/[\r\n]/.test(o.text)?'Doble clic para editar texto':(types[o.type] ?? 'Objeto')+(o.text ? ': '+o.text.slice(0,80) : '')}
-                onClick={event => { event.stopPropagation(); select(o.index) }}
+                onClick={event => { event.stopPropagation(); if(busy)return; if(event.ctrlKey||event.metaKey)setSelection(toggleObjectSelection(selectedIndices,o.index)); else if(event.detail===0)select(o.index) }}
                 onDoubleClick={e=>beginText(e,o)}
                 onPointerDown={e=>startDrag(e,o)}
                 onPointerMove={moveDrag}
                 onPointerUp={endDrag}
                 onPointerCancel={cancelDrag}
                 onLostPointerCapture={()=>{if(drag.current?.index===o.index)cancelDrag()}}
-                className={'absolute border focus-visible:outline-2 focus-visible:outline-stamp '+(selectedIndex===o.index ? 'z-10 border-stamp bg-stamp/15' : 'border-transparent hover:border-stamp hover:bg-stamp/10')}
+                className={'absolute border focus-visible:outline-2 focus-visible:outline-stamp '+(selectedIndices.includes(o.index) ? 'z-10 border-stamp bg-stamp/15' : 'border-transparent hover:border-stamp hover:bg-stamp/10')}
                 style={{ left:o.rect[0]*100+'%',top:o.rect[1]*100+'%',width:Math.max(.2,o.rect[2]*100)+'%',height:Math.max(.2,o.rect[3]*100)+'%',touchAction:'none',cursor:!busy&&!preview.protected&&[1,2,3].includes(o.type)?'move':'default',transform:undefined }}
               />
             ))}
-            {offset&&ghost&&<div aria-hidden="true" className="pointer-events-none absolute z-30 border-2 border-dashed border-stamp bg-stamp/10" style={{left:ghost.rect[0]*100+'%',top:ghost.rect[1]*100+'%',width:Math.max(.2,ghost.rect[2]*100)+'%',height:Math.max(.2,ghost.rect[3]*100)+'%',transform:'translate('+offset.x+'px,'+offset.y+'px)'}}>{offset.duplicate&&<span className="absolute -right-2 -top-2 grid h-5 w-5 place-items-center rounded-full bg-stamp text-xs font-bold text-white">+</span>}</div>}
+            {offset&&ghosts.map((ghost,i)=><div key={ghost.index} aria-hidden="true" className="pointer-events-none absolute z-30 border-2 border-dashed border-stamp bg-stamp/10" style={{left:ghost.rect[0]*100+'%',top:ghost.rect[1]*100+'%',width:Math.max(.2,ghost.rect[2]*100)+'%',height:Math.max(.2,ghost.rect[3]*100)+'%',transform:'translate('+offset.x+'px,'+offset.y+'px)'}}>{offset.duplicate&&i===0&&<span className="absolute -right-2 -top-2 grid h-5 w-5 place-items-center rounded-full bg-stamp text-xs font-bold text-white">+</span>}</div>)}
             {activeDraft&&<InlineTextEditor key={activeDraft.url+'-'+activeDraft.object.index} object={activeDraft.object} caret={activeDraft.caret} pageWidth={width} pageHeight={width*preview.height/preview.width} viewportWidth={preview.width} model={model} onFinish={finishText} />}
           </div>
         ) : (
           <p className="mt-16 text-center text-sm text-muted" role="status">{loading ? 'Inspeccionando la página…' : error ?? 'No hay una página disponible.'}</p>
         )}
       </div>
+      {bandRect&&<div aria-hidden="true" className="pointer-events-none fixed z-30 border border-stamp bg-stamp/15" style={{left:bandRect.left,top:bandRect.top,width:bandRect.right-bandRect.left,height:bandRect.bottom-bandRect.top}}/>}
     </section>
   )
 }
 
 export function EditDesk({ model, busy }: { model: EditInspectionModel; busy: boolean }) {
-  const { preview, selected, selectedIndex, select, error } = model
+  const { preview, selected, selectedIndices, select, setSelection, error } = model
   return (
     <div className="space-y-4">
       {model.editError && <p role="alert" className="rounded-lg border border-note-line bg-note-bg p-3 text-sm text-note">{model.editError}</p>}
       {preview?.protected && <p className="text-sm text-note">PDF protegido: solo inspección.</p>}
       <section>
         <h2 className={heading}>Propiedades</h2>
-        {selected && !preview?.imageOnly ? (
+        {selectedIndices.length>1 ? (
+          <div className="mt-2 space-y-2 text-sm">
+            <p className="font-medium">{selectedIndices.length} objetos seleccionados</p>
+            <p className="text-xs text-muted">Puedes moverlos o duplicarlos como conjunto. Selecciona un solo objeto para editar sus propiedades.</p>
+            {preview?.objects.some(o=>selectedIndices.includes(o.index)&&(![1,2,3].includes(o.type)||(o.type===1&&o.embedded&&!permitsFontEditing(o.fontInfo))))&&<p className="text-xs text-stamp">La selección contiene objetos de solo lectura. Quítalos con Ctrl + clic antes de mover o duplicar.</p>}
+            <button type="button" className={button} disabled={busy} onClick={()=>setSelection([])}>Deseleccionar</button>
+          </div>
+        ) : selected && !preview?.imageOnly ? (
           <div className="mt-2 space-y-3 text-sm">
             <p className="font-medium">{types[selected.type] ?? 'Objeto'} {selected.index+1}</p>
 
@@ -192,9 +245,10 @@ export function EditDesk({ model, busy }: { model: EditInspectionModel; busy: bo
                   <li key={o.index}>
                     <button
                       type="button"
-                      aria-pressed={selectedIndex===o.index}
-                      className={'block w-full truncate rounded-lg px-3 py-2 text-left text-sm '+(selectedIndex===o.index?'bg-stamp text-white':'bg-well hover:bg-raise')}
-                      onClick={() => select(o.index)}
+                      aria-pressed={selectedIndices.includes(o.index)}
+                      className={'block w-full truncate rounded-lg px-3 py-2 text-left text-sm '+(selectedIndices.includes(o.index)?'bg-stamp text-white':'bg-well hover:bg-raise')}
+                      disabled={busy}
+                      onClick={e => e.ctrlKey||e.metaKey?setSelection(toggleObjectSelection(selectedIndices,o.index)):select(o.index)}
                       title={o.text}
                     >{o.index+1}. {types[o.type] ?? 'Objeto'}{o.text ? ' · '+o.text : ''}</button>
                   </li>

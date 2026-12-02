@@ -1,5 +1,17 @@
 [
   {
+    "version": "0.2.11",
+    "date": "2026-12-02",
+    "title": "Selección múltiple en el editor",
+    "added": [
+      "Selección por recuadro y Ctrl + clic para añadir o quitar objetos.",
+      "Movimiento y duplicación de una selección completa con Shift y Alt, conservando posiciones relativas y un único paso de historial."
+    ],
+    "changed": [
+      "El panel Editor muestra el número de objetos seleccionados y Atajos recoge las nuevas combinaciones."
+    ]
+  },
+  {
     "version": "0.2.10",
     "date": "2026-12-02",
     "title": "Verificación de duplicación de texto",

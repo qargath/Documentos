@@ -364,16 +364,19 @@ function EditorShortcuts() {
       <div>
         <p className="mb-1.5 text-[10px] font-bold tracking-[0.1em] text-quiet uppercase">Selección y texto</p>
         <Shortcut keys={['Clic']} text="Seleccionar objeto" />
+        <Shortcut keys={['Ctrl', 'Clic']} text="Sumar o quitar un objeto" />
+        <Shortcut text="Seleccionar por recuadro" note="Arrastrar en el vacío" />
+        <Shortcut keys={['Ctrl', 'Arrastrar']} text="Sumar objetos por recuadro" />
         <Shortcut keys={['Doble clic']} text="Editar texto compatible en la página" />
         <Shortcut keys={['Enter']} text="Confirmar texto" />
         <Shortcut keys={['Esc']} text="Cancelar edición o arrastre" />
-        <Shortcut text="Deseleccionar objeto" note="Clic en el vacío" />
+        <Shortcut text="Deseleccionar todo" note="Clic en el vacío" />
       </div>
       <div>
         <p className="mb-1.5 text-[10px] font-bold tracking-[0.1em] text-quiet uppercase">Manipulación de objetos</p>
-        <Shortcut keys={['Arrastrar']} text="Mover objeto libremente" />
+        <Shortcut keys={['Arrastrar']} text="Mover la selección libremente" />
         <Shortcut keys={['Mayús', 'Arrastrar']} text="Mover en un solo eje" />
-        <Shortcut keys={['Alt', 'Arrastrar']} text="Duplicar objeto" />
+        <Shortcut keys={['Alt', 'Arrastrar']} text="Duplicar la selección" />
         <Shortcut keys={['Mayús', 'Alt', 'Arrastrar']} text="Duplicar en un solo eje" />
         <p className="mt-2 text-[11px] leading-snug text-muted">Suelta Mayús para recuperar el movimiento libre. Una vez iniciada la copia, soltar Alt no cancela la duplicación.</p>
       </div>

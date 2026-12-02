@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { DocFile, DocPage } from '../document'
-import type { EditAction, TextDraftPreview } from '../pdf/edit-object'
+import type { EditRequest, TextDraftPreview } from '../pdf/edit-object'
 import type { Inspection, PdfObject } from '../pdf/edit-inspection'
 import { loadPdf } from '../pdf/thumbs'
 import { viewportRectangle, viewportPoint, inverseLinear, type InverseLinear } from '../pdf/edit-geometry'
@@ -23,13 +23,14 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
   const [pageId, setPageId] = useState<string | null>(null)
   const [result, setResult] = useState<PageResult | null>(null)
   const [failure, setFailure] = useState<PageError | null>(null)
-  const [selectedIndex, setSelectedIndex] = useState<number | null>(null)
+  const [selectedIndices, setSelectedIndices] = useState<number[]>([])
+  const selectedIndex=selectedIndices.length===1?selectedIndices[0]:null
   const [zoom, setZoom] = useState(100)
   const [mutating, setMutating] = useState(false)
   const [drafting,setDrafting]=useState(false)
   const [editError, setEditError] = useState<string | null>(null)
   const mutationLock = useRef(false)
-  const pendingSelection=useRef<{pageId:string;source:DocFile;index:number}|null>(null)
+  const pendingSelection=useRef<{pageId:string;source:DocFile;indices:number[]}|null>(null)
   const context = useRef({files, pages, active, onCommit})
   context.current = {files, pages, active, onCommit}
   const worker = useRef<Worker | null>(null)
@@ -50,7 +51,7 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
   }, [active])
 
   useEffect(() => {
-    setResult(null); setFailure(null); setSelectedIndex(null); setEditError(null); setDrafting(false)
+    setResult(null); setFailure(null); setSelectedIndices([]); setEditError(null); setDrafting(false)
     if (!active || !file || currentId === undefined || sourceIndex === undefined) return
     let stopped = false
     let objectUrl: string | null = null
@@ -122,7 +123,7 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
         const nextSelection=pendingSelection.current
         if(nextSelection&&nextSelection.pageId===targetId&&nextSelection.source!==targetFile) {
           pendingSelection.current=null
-          if(objects.some(o=>o.index===nextSelection.index))setSelectedIndex(nextSelection.index)
+          setSelectedIndices(nextSelection.indices.filter(index=>objects.some(o=>o.index===index)))
         }
         setResult({ file: targetFile, pageId: targetId, data: {
           url: objectUrl, width: base.width, height: base.height, objects, total: data.total, imageOnly: data.imageOnly, protected: data.protected,
@@ -149,7 +150,7 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
   useEffect(() => {
     if (!active) return
     const key = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !(event.target instanceof HTMLInputElement)) setSelectedIndex(null)
+      if (event.key === 'Escape' && !(event.target instanceof HTMLInputElement)) setSelectedIndices([])
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
@@ -158,12 +159,13 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
   function move(index: number) {
     if (mutationLock.current || drafting) return
     const next = pages[index]
-    if (next) { setPageId(next.id); setSelectedIndex(null) }
+    if (next) { setPageId(next.id); setSelectedIndices([]) }
   }
 
-  async function apply(action: EditAction, label: string):Promise<boolean> {
+  async function apply(action: EditRequest, label: string):Promise<boolean> {
     if (activePage.current !== currentId || context.current.files !== files || context.current.pages !== pages || !context.current.active || mutationLock.current || !active || !file || !preview || preview.protected || preview.imageOnly || sourceIndex===undefined) return false
-    if (!preview.objects.some(o=>o.index===action.index && [1,2,3].includes(o.type))) return false
+    const indices=action.kind==='selection'?action.indices:[action.index]
+    if (!indices.length||!indices.every(index=>preview.objects.some(o=>o.index===index && [1,2,3].includes(o.type)))) return false
     mutationLock.current=true
     setMutating(true);setEditError(null)
     let w: Worker | null=null
@@ -180,7 +182,10 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
       })
       const now=context.current
       if(activePage.current!==currentId||!now.active||!now.files.includes(file)||now.pages!==pages) throw new Error('El documento cambió durante la edición. No se aplicó la copia.')
-      if(action.kind==='duplicate'&&currentId!==undefined)pendingSelection.current={pageId:currentId,source:file,index:preview.total}
+      if(currentId!==undefined) {
+        const indices=action.kind==='selection'?(action.duplicate?action.indices.map((_,i)=>preview.total+i):action.indices):action.kind==='duplicate'?[preview.total]:action.kind==='transform'?[action.index]:[]
+        pendingSelection.current={pageId:currentId,source:file,indices}
+      }
       now.onCommit(file,result,label)
       return true
     } catch(error) {setEditError(error instanceof Error?error.message:String(error)); return false}
@@ -228,8 +233,9 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
   return {
     preview, error, editError, mutating, drafting, setDrafting, draftBackground, apply, pageIndex, move, zoom, setZoom,
     loading: !!(active && file && !preview && !error),
-    selectedIndex,
-    select: (index: number | null) => { if (!mutationLock.current && !drafting) setSelectedIndex(index) },
+    selectedIndex, selectedIndices,
+    setSelection: (indices:number[])=>{if(!mutationLock.current&&!drafting)setSelectedIndices([...new Set(indices)].sort((a,b)=>a-b))},
+    select: (index: number | null) => { if (!mutationLock.current && !drafting) setSelectedIndices(index===null?[]:[index]) },
     selected: preview?.objects.find(o => o.index === selectedIndex) ?? null,
   }
 }
