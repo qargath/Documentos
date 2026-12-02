@@ -6,6 +6,8 @@ import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
 import { viewportRectangle, inverseLinear, viewportDelta, caretFromGlyphs, dragMotion, toggleObjectSelection } from '../src/pdf/edit-geometry.ts'
 import { missingFontCharacters } from '../src/pdf/edit-fonts.ts'
 import { createInspectionEngine, inspectPage, readIsolatedText, withDocumentPage } from '../src/pdf/edit-inspection.ts'
+import { openWorkingPage, materializeRevisions, pageWorkingKey } from '../src/pdf/page-cache.ts'
+import { mergePdfs } from '../src/pdf/merge.ts'
 import { editObject, editSelection, prepareTextDraft } from '../src/pdf/edit-object.ts'
 
 // Regression: the editor must not depend on removed PDF.js viewport methods.
@@ -259,3 +261,46 @@ assert.throws(()=>editSelection(engine,withImage,0,{kind:'selection',indices:[te
 assert.throws(()=>editSelection(engine,withImage,0,{kind:'selection',indices:[text.index,text.index],dx:12,dy:0,duplicate:true}),/Selección/)
 assert.deepEqual(withImage,imageBefore)
 console.log('selección múltiple y transacciones de grupo ok')
+
+
+// Edit isolated pages without generating a full document for each revision.
+const lazyDoc=await PDFDocument.create()
+const lazyFont=await lazyDoc.embedFont(StandardFonts.Helvetica)
+lazyDoc.setTitle('Prueba de caché por página')
+lazyDoc.addPage([400,300]).drawText('Primera',{font:lazyFont,x:30,y:100,size:20})
+lazyDoc.addPage([210,310]).drawText('Segunda',{font:lazyFont,x:20,y:100,size:18})
+lazyDoc.addPage([500,200]).drawText('Tercera',{font:lazyFont,x:30,y:100,size:12})
+const lazyBytes=await lazyDoc.save()
+const lazyOriginal=lazyBytes.slice()
+const first=await openWorkingPage(lazyBytes,0)
+const third=await openWorkingPage(lazyBytes,2)
+assert.equal(first.isolated,true)
+assert.equal(first.pageIndex,0)
+assert.equal((await PDFDocument.load(first.bytes)).getPageCount(),1)
+assert.equal(inspectPage(engine,third.bytes,0).objects[0].text,'Tercera')
+const firstEdit=editObject(engine,first.bytes,0,{kind:'text',index:0,text:'Primera editada'})
+const thirdEdit=editObject(engine,third.bytes,0,{kind:'text',index:0,text:'Tercera editada'})
+const lazyPages=[{fileId:'lazy',sourceIndex:0,revision:{id:'r1',bytes:firstEdit}},{fileId:'lazy',sourceIndex:1},{fileId:'lazy',sourceIndex:2,revision:{id:'r3',bytes:thirdEdit}}]
+const full=await materializeRevisions(lazyBytes,lazyPages)
+const fullDoc=await PDFDocument.load(full)
+assert.equal(fullDoc.getTitle(),'Prueba de caché por página')
+assert.equal(fullDoc.getPageCount(),3)
+assert.equal(inspectPage(engine,full,0).objects[0].text,'Primera editada')
+assert.deepEqual(inspectPage(engine,full,1),inspectPage(engine,lazyBytes,1))
+assert.equal(inspectPage(engine,full,2).objects[0].text,'Tercera editada')
+assert.deepEqual(fullDoc.getPages().map(p=>p.getSize()),[{width:400,height:300},{width:210,height:310},{width:500,height:200}])
+assert.notEqual(pageWorkingKey(lazyPages[0]),pageWorkingKey({fileId:'lazy',sourceIndex:0}))
+const reordered=await mergePdfs([{id:'lazy',bytes:lazyBytes}],[lazyPages[2],lazyPages[0]])
+assert.equal(inspectPage(engine,reordered,0).objects[0].text,'Tercera editada')
+assert.equal(inspectPage(engine,reordered,1).objects[0].text,'Primera editada')
+assert.deepEqual(lazyBytes,lazyOriginal)
+const forms=await PDFDocument.create()
+forms.addPage()
+forms.addPage()
+forms.getForm().createTextField('campo').addToPage(forms.getPage(0),{x:10,y:10,width:100,height:20})
+const formBytes=await forms.save()
+const formPage=await openWorkingPage(formBytes,1)
+assert.equal(formPage.isolated,false)
+assert.equal(formPage.pageIndex,1)
+assert.equal(formPage.bytes,formBytes)
+console.log('caché por página, armado diferido y compatibilidad ok')

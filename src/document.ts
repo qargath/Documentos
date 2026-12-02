@@ -7,10 +7,13 @@ export interface DocFile {
   bytes: Uint8Array
 }
 
+export interface PageRevision { id: string; bytes: Uint8Array }
+
 export interface DocPage {
   id: string
   fileId: string
   sourceIndex: number
+  revision?: PageRevision
 }
 
 export interface DocStep {
@@ -69,8 +72,8 @@ export type DocAction =
   | { type: 'restore' }
   | { type: 'result'; signature: string; bytes: Uint8Array; status: string }
 
-export function docSignature(pages: { fileId: string; sourceIndex: number }[]) {
-  return pages.map((page) => `${page.fileId}:${page.sourceIndex}`).join('|')
+export function docSignature(pages: { fileId: string; sourceIndex: number; revision?: PageRevision }[]) {
+  return pages.map((page) => `${page.fileId}:${page.sourceIndex}:${page.revision?.id ?? ''}`).join('|')
 }
 
 export function docReducer(state: DocState, action: DocAction): DocState {

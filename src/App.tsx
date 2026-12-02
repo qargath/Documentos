@@ -19,6 +19,7 @@ import { NUMBER_FACE, NUMBER_SIZE, planNumbers, spotFor, NUMBER_SPOTS, type Numb
 import { stampNumbers } from './pdf/number'
 import { moveGroup, placeGroup, stayingBeforeFirst } from './order'
 import { mergePdfs } from './pdf/merge'
+import { materializeRevisions } from './pdf/page-cache'
 import { EncryptedPdfError, extractGroups, readPageCount } from './pdf/reorder'
 import { createSamplePdf } from './pdf/sample'
 import { describeSplit, splitParts, summarizeParts } from './split'
@@ -45,8 +46,6 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
   const cancelMarqueeRef = useRef<() => void>(() => {})
   const bakingRef = useRef(false)
   anchorRef.current = state.anchorId
-  const docThumbs = useMergeThumbs(state.files)
-  const resultThumbs = useThumbs(state.result?.bytes ?? null)
   const grouped = groupedPages(state.files, state.pages)
   const changed = !sameMergePages(state.pages, grouped)
   const signature = docSignature(state.pages)
@@ -93,6 +92,9 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
   const extracting = tool === 'extraer'
   const numbering = tool === 'numerar'
   const editing = tool === 'editar'
+  const thumbSources = editing || notesOpen ? [] : [...state.files,...state.pages.flatMap(page=>page.revision?[{id:page.revision.id,bytes:page.revision.bytes}]:[])]
+  const docThumbs = useMergeThumbs(thumbSources)
+  const resultThumbs = useThumbs(editing || notesOpen ? null : state.result?.bytes ?? null)
   const inspection = useEditInspection(state.files, state.pages, editing && !notesOpen, commitObjectEdit)
   const editBusy = inspection.drafting || inspection.mutating || (editing && state.phase !== 'idle')
   const editBusyRef = useRef(false)
@@ -119,9 +121,9 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
   const extractSignature = docSignature(extractPages)
   const extractReady = extractSignature !== '' && extractResult?.signature === extractSignature
   const manyFiles = state.files.length > 1
-  const thumbList = state.pages.map((page) => docThumbs.urls[page.fileId]?.[page.sourceIndex] ?? '')
+  const thumbList = state.pages.map((page) => docThumbs.urls[page.revision?.id ?? page.fileId]?.[page.revision ? 0 : page.sourceIndex] ?? '')
   const numberBoxes = state.pages.map(
-    (page) => docThumbs.boxes[page.fileId]?.[page.sourceIndex] ?? { width: 0, height: 0 },
+    (page) => docThumbs.boxes[page.revision?.id ?? page.fileId]?.[page.revision ? 0 : page.sourceIndex] ?? { width: 0, height: 0 },
   )
   const fileIndex = new Map(state.files.map((file, index) => [file.id, index]))
   const fileNameOf = new Map(state.files.map((file) => [file.id, fileTitle(file.name)]))
@@ -263,8 +265,14 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
     applyOrder(moveGroup(pagesRef.current, ids, activeId, overId), moving)
   }
 
-  function commitObjectEdit(source: DocFile, bytes: Uint8Array, label: string) {
-    if (!filesRef.current.includes(source)) throw new Error('La fuente de trabajo ya no está disponible.')
+  function commitObjectEdit(source: DocFile, page: DocPage, bytes: Uint8Array, label: string, isolated: boolean) {
+    if (!filesRef.current.includes(source) || !pagesRef.current.includes(page)) throw new Error('La fuente de trabajo ya no está disponible.')
+    if (isolated) {
+      const revision = {id:crypto.randomUUID(),bytes:new Uint8Array(bytes)}
+      const pages = pagesRef.current.map(item=>item===page?{...item,revision}:item)
+      dispatch({type:'commit',files:filesRef.current,pages,label,selectedIds:[]})
+      return
+    }
     const id = crypto.randomUUID()
     const replacement: DocFile = {id, name: source.name, bytes: new Uint8Array(bytes)}
     const files = filesRef.current.map(file => file === source ? replacement : file)
@@ -282,7 +290,7 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
     try {
       const file = files[0]
       const same = editCopy && files.length === 1 && file && pages.every((p,i)=>p.fileId===file.id&&p.sourceIndex===i) && pages.length === await readPageCount(file.bytes)
-      const bytes = same ? new Uint8Array(file.bytes) : await mergePdfs(files, pages)
+      const bytes = same ? await materializeRevisions(file.bytes,pages) : await mergePdfs(files, pages)
       dispatch({
         type: 'result',
         signature: signatureNow,
@@ -823,8 +831,8 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
           <section className="space-y-6">
             <PageGrid
               pages={state.pages}
-              thumbs={manyFiles ? thumbList : (docThumbs.urls[state.files[0]?.id ?? ''] ?? [])}
-              thumbAlign={manyFiles ? 'order' : 'source'}
+              thumbs={thumbList}
+              thumbAlign="order"
               badges={manyFiles ? state.pages.map((page) => `pág. ${page.sourceIndex + 1}`) : undefined}
               notes={manyFiles ? state.pages.map((page) => fileNameOf.get(page.fileId) ?? '') : undefined}
               accents={manyFiles ? state.pages.map((page) => mergeTone(fileIndex.get(page.fileId) ?? 0)) : undefined}
@@ -1176,7 +1184,7 @@ interface ExtractBundle {
 }
 
 function numberKey(
-  pages: { fileId: string; sourceIndex: number }[],
+  pages: DocPage[],
   mode: NumberMode | null,
   fromPage: number,
   startAt: number,
@@ -1230,7 +1238,7 @@ function extractStatus(count: number, ready: boolean) {
   return `Hay ${count} páginas marcadas. Preparar arma un PDF solo con ellas, en este orden.`
 }
 
-function splitKey(pages: { fileId: string; sourceIndex: number }[], cuts: string[]) {
+function splitKey(pages: DocPage[], cuts: string[]) {
   return `${docSignature(pages)}|${[...cuts].sort().join('.')}`
 }
 

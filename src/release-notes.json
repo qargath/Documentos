@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.2.12",
+    "date": "2026-12-02",
+    "title": "Caché de edición por página",
+    "changed": [
+      "Las páginas compatibles se abren individualmente al visitarlas. Los cambios guardan únicamente una revisión de esa página; el armado completo se difiere hasta preparar el PDF.",
+      "Las miniaturas de todo el documento se desactivan mientras se edita. El historial comparte las páginas y archivos no modificados.",
+      "Los documentos con formularios, anotaciones, capas u otras estructuras especiales conservan la edición de documento completo."
+    ]
+  },
+  {
     "version": "0.2.11",
     "date": "2026-12-02",
     "title": "Selección múltiple en el editor",

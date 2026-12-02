@@ -3,6 +3,7 @@ import type { DocFile, DocPage } from '../document'
 import type { EditRequest, TextDraftPreview } from '../pdf/edit-object'
 import type { Inspection, PdfObject } from '../pdf/edit-inspection'
 import { loadPdf } from '../pdf/thumbs'
+import { openWorkingPage, pageWorkingKey, revisionInput, type WorkingPage } from '../pdf/page-cache'
 import { viewportRectangle, viewportPoint, inverseLinear, type InverseLinear } from '../pdf/edit-geometry'
 
 export type VisualObject = PdfObject & { rect: [number, number, number, number]; visualGlyphs?: {char:string;rect:[number,number,number,number]}[]; baseline?: [number,number]; horizontal?: boolean; fontPixels?: number }
@@ -16,10 +17,10 @@ type Preview = {
   protected: boolean
   inverse: InverseLinear
 }
-type PageResult = { file: DocFile; pageId: string; data: Preview }
-type PageError = { file: DocFile; pageId: string; message: string }
+type PageResult = { key: string; data: Preview; working: WorkingPage }
+type PageError = { key: string; message: string }
 
-export function useEditInspection(files: DocFile[], pages: DocPage[], active: boolean, onCommit: (file: DocFile, bytes: Uint8Array, label: string) => void) {
+export function useEditInspection(files: DocFile[], pages: DocPage[], active: boolean, onCommit: (file: DocFile, page: DocPage, bytes: Uint8Array, label: string, isolated: boolean) => void) {
   const [pageId, setPageId] = useState<string | null>(null)
   const [result, setResult] = useState<PageResult | null>(null)
   const [failure, setFailure] = useState<PageError | null>(null)
@@ -30,11 +31,13 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
   const [drafting,setDrafting]=useState(false)
   const [editError, setEditError] = useState<string | null>(null)
   const mutationLock = useRef(false)
-  const pendingSelection=useRef<{pageId:string;source:DocFile;indices:number[]}|null>(null)
+  const pendingSelection=useRef<{pageId:string;sourceKey:string;indices:number[]}|null>(null)
   const context = useRef({files, pages, active, onCommit})
   context.current = {files, pages, active, onCommit}
   const worker = useRef<Worker | null>(null)
   const serial = useRef(0)
+  const sourceCache = useRef(new Map<string,WorkingPage>())
+  useEffect(()=>()=>sourceCache.current.clear(),[])
   const current = pages.find(p => p.id === pageId) ?? pages[0]
   const file = files.find(f => f.id === current?.fileId)
   const currentId = current?.id
@@ -42,8 +45,11 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
   activePage.current = currentId
   const sourceIndex = current?.sourceIndex
   const pageIndex = current ? pages.findIndex(p => p.id === current.id) : 0
-  const preview = active && result && result.file === file && result.pageId === currentId ? result.data : null
-  const error = active && failure && failure.file === file && failure.pageId === currentId ? failure.message : null
+  useEffect(()=>{for(const cachedKey of sourceCache.current.keys())if(!files.some(f=>cachedKey.startsWith(f.id+':')))sourceCache.current.delete(cachedKey)},[files])
+  const key=current?pageWorkingKey(current):''
+  const preview = active && result?.key===key ? result.data : null
+  const working = active && result?.key===key ? result.working : null
+  const error = active && failure?.key===key ? failure.message : null
 
   useEffect(() => {
     if (!active) return
@@ -52,7 +58,7 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
 
   useEffect(() => {
     setResult(null); setFailure(null); setSelectedIndices([]); setEditError(null); setDrafting(false)
-    if (!active || !file || currentId === undefined || sourceIndex === undefined) return
+    if (!active || !file || !current || currentId === undefined || sourceIndex === undefined) return
     let stopped = false
     let objectUrl: string | null = null
     let task: ReturnType<typeof loadPdf> | undefined
@@ -60,10 +66,21 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
     const id = ++serial.current
     const targetFile = file
     const targetId = currentId
-    const index = sourceIndex
+    const targetKey=key
+    const revision=current.revision
+    const originalIndex=sourceIndex
 
     async function inspect() {
       try {
+        const cached=sourceCache.current.get(targetKey)
+        const input=revision?revisionInput(revision):cached??await openWorkingPage(targetFile.bytes,originalIndex)
+        if(stopped)return
+        if(!revision&&input.isolated) {
+          sourceCache.current.delete(targetKey)
+          sourceCache.current.set(targetKey,input)
+          while(sourceCache.current.size>3)sourceCache.current.delete(sourceCache.current.keys().next().value!)
+        }
+        const index=input.pageIndex
         const w = worker.current ?? (worker.current = new Worker(
           new URL('../pdf/edit-inspection.worker.ts', import.meta.url), { type: 'module' },
         ))
@@ -86,11 +103,11 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
           }
           w.addEventListener('message', onMessage)
           w.addEventListener('error', onError)
-          w.postMessage({ id, bytes: targetFile.bytes, pageIndex: index })
+          w.postMessage({ id, bytes: input.bytes, pageIndex: index })
         })
         // Attach the rejection handler immediately; PDF.js renders independently.
         const render = async () => {
-          task = loadPdf(targetFile.bytes)
+          task = loadPdf(input.bytes)
           const pdf = await task.promise
           const sheet = await pdf.getPage(index + 1)
           const base = sheet.getViewport({ scale: 1 })
@@ -121,16 +138,16 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
         })
         objectUrl = URL.createObjectURL(blob)
         const nextSelection=pendingSelection.current
-        if(nextSelection&&nextSelection.pageId===targetId&&nextSelection.source!==targetFile) {
+        if(nextSelection&&nextSelection.pageId===targetId&&nextSelection.sourceKey!==targetKey) {
           pendingSelection.current=null
           setSelectedIndices(nextSelection.indices.filter(index=>objects.some(o=>o.index===index)))
         }
-        setResult({ file: targetFile, pageId: targetId, data: {
+        setResult({ key:targetKey, working:input, data: {
           url: objectUrl, width: base.width, height: base.height, objects, total: data.total, imageOnly: data.imageOnly, protected: data.protected,
           inverse: inverseLinear(base.transform),
         } })
       } catch (err) {
-        if (!stopped) setFailure({ file: targetFile, pageId: targetId, message: err instanceof Error ? err.message : String(err) })
+        if (!stopped) setFailure({ key:targetKey, message: err instanceof Error ? err.message : String(err) })
       } finally {
         cleanupWorker()
         if (task) void task.destroy().catch(() => {})
@@ -145,7 +162,7 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
       if (task) void task.destroy().catch(() => {})
       if (objectUrl) URL.revokeObjectURL(objectUrl)
     }
-  }, [active, file, currentId, sourceIndex])
+  }, [active, file, currentId, sourceIndex, key])
 
   useEffect(() => {
     if (!active) return
@@ -163,7 +180,7 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
   }
 
   async function apply(action: EditRequest, label: string):Promise<boolean> {
-    if (activePage.current !== currentId || context.current.files !== files || context.current.pages !== pages || !context.current.active || mutationLock.current || !active || !file || !preview || preview.protected || preview.imageOnly || sourceIndex===undefined) return false
+    if (activePage.current !== currentId || context.current.files !== files || context.current.pages !== pages || !context.current.active || mutationLock.current || !active || !file || !current || !working || !preview || preview.protected || preview.imageOnly || sourceIndex===undefined) return false
     const indices=action.kind==='selection'?action.indices:[action.index]
     if (!indices.length||!indices.every(index=>preview.objects.some(o=>o.index===index && [1,2,3].includes(o.type)))) return false
     mutationLock.current=true
@@ -178,15 +195,15 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
         }
         w.onerror=event=>reject(new Error(event.message||'Error del motor de edición.'))
         w.onmessageerror=()=>reject(new Error('Respuesta inválida del motor de edición.'))
-        w.postMessage({id:1,bytes:file.bytes,pageIndex:sourceIndex,action})
+        w.postMessage({id:1,bytes:working.bytes,pageIndex:working.pageIndex,action})
       })
       const now=context.current
       if(activePage.current!==currentId||!now.active||!now.files.includes(file)||now.pages!==pages) throw new Error('El documento cambió durante la edición. No se aplicó la copia.')
       if(currentId!==undefined) {
         const indices=action.kind==='selection'?(action.duplicate?action.indices.map((_,i)=>preview.total+i):action.indices):action.kind==='duplicate'?[preview.total]:action.kind==='transform'?[action.index]:[]
-        pendingSelection.current={pageId:currentId,source:file,indices}
+        pendingSelection.current={pageId:currentId,sourceKey:key,indices}
       }
-      now.onCommit(file,result,label)
+      now.onCommit(file,current,result,label,working.isolated)
       return true
     } catch(error) {setEditError(error instanceof Error?error.message:String(error)); return false}
     finally {
@@ -197,7 +214,7 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
   }
 
   async function draftBackground(index:number,signal:AbortSignal):Promise<{blob:Blob;fontData?:Uint8Array}> {
-    if(!file||sourceIndex===undefined||!preview)throw new Error('La página ya no está disponible.')
+    if(!working||!preview)throw new Error('La página ya no está disponible.')
     const w=new Worker(new URL('../pdf/edit-inspection.worker.ts',import.meta.url),{type:'module'})
     let task:ReturnType<typeof loadPdf>|undefined
     const abort=()=>{w.terminate();if(task)void task.destroy().catch(()=>{})}
@@ -209,11 +226,11 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
         w.onmessage=(event:MessageEvent<{draft?:TextDraftPreview;error?:string}>)=>event.data.draft?resolve(event.data.draft):reject(new Error(event.data.error??'No se pudo preparar la vista.'))
         w.onerror=event=>reject(new Error(event.message||'No se pudo preparar la vista.'))
         w.onmessageerror=()=>reject(new Error('Respuesta inválida.'))
-        w.postMessage({id:1,bytes:file.bytes,pageIndex:sourceIndex,draftIndex:index})
+        w.postMessage({id:1,bytes:working.bytes,pageIndex:working.pageIndex,draftIndex:index})
       })
       if(signal.aborted)throw new Error('Edición cancelada.')
       task=loadPdf(draft.bytes)
-      const pdf=await task.promise,sheet=await pdf.getPage(sourceIndex+1)
+      const pdf=await task.promise,sheet=await pdf.getPage(working.pageIndex+1)
       const base=sheet.getViewport({scale:1})
       const viewport=sheet.getViewport({scale:Math.min(2,1800/Math.max(base.width,base.height))})
       const canvas=document.createElement('canvas')

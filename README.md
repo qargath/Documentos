@@ -138,3 +138,7 @@ El panel de Editar PDF tiene tres pestañas: **Editor** (propiedades y objetos),
 ### Selección múltiple
 
 Arrastra desde un espacio vacío para seleccionar objetos por recuadro (intersección de límites, igual que Ordenar páginas). Ctrl + clic añade o quita un objeto; Ctrl + recuadro suma. Arrastra cualquiera de los objetos seleccionados para moverlos juntos, con Shift para restringir el eje y Alt para duplicar. La selección de las copias se conserva. Una acción de historial por operación; la selección no crea un grupo permanente. Los objetos de solo lectura bloquean la manipulación del conjunto hasta retirarlos.
+
+### Edición por página
+
+El editor abre bajo demanda una copia de trabajo de una página compatible. Cada acción registra solo su revisión; las demás páginas y los bytes del PDF original se comparten por referencia en el historial. Se conservan hasta tres copias fuente de páginas visitadas en memoria. Preparar reconstruye el contenido y los recursos editados en el PDF completo cuando se conserva el orden; unir, dividir, extraer y numerar usan las revisiones correspondientes. Los documentos con formularios, anotaciones, capas u otras estructuras especiales mantienen la ruta anterior. No se generan miniaturas globales en el editor. El PDF original nunca cambia.
