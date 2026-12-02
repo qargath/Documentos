@@ -1,3 +1,4 @@
+import { missingFontCharacters } from './edit-fonts.ts'
 import { inspectLoadedPage, inspectPage, readBytes, withDocumentPage, withMemory, writeBytes, type Engine, type PdfObject } from './edit-inspection.ts'
 
 export type EditAction =
@@ -70,9 +71,11 @@ export function editObject(e:Engine,bytes:Uint8Array,pageIndex:number,action:Edi
         ensure(item.type===1&&item.text&&action.text.trim()&&action.text.length<=10000&&!/[\r\n\u0000]/.test(action.text),'Introduce texto válido de una sola línea.')
         const font=e.FPDFTextObj_GetFont(obj)
         ensure(font,'No se identificó la fuente original.')
-        // Subset/custom encodings may not contain new glyphs. Never substitute a different face silently.
+        // Search the actual font resource throughout the document, not just this fragment.
+        // Unobserved glyphs are not assumed to exist: PDFium can map missing glyphs to fallback faces.
         if(e.FPDFFont_GetIsEmbedded(font)!==0) {
-          ensure([...action.text].every(c=>item.text!.includes(c)),'La fuente incrustada podría no incluir los caracteres nuevos. No se reemplazó la fuente.')
+          const missing=missingFontCharacters(e,doc,page,pageIndex,font,action.text)
+          ensure(!missing.length,'No se pudieron verificar estos caracteres en la fuente incrustada: '+missing.slice(0,20).map(c=>JSON.stringify(c)).join(', ')+'. No se reemplazó la fuente.')
         }
         withMemory(e,(action.text.length+1)*2,p=>{
           e.pdfium.stringToUTF16(action.text,p,(action.text.length+1)*2)
@@ -131,7 +134,10 @@ export function editObject(e:Engine,bytes:Uint8Array,pageIndex:number,action:Edi
       const expected=original.bounds.map((v,i)=>v+(i%2===0?action.dx:action.dy))
       ensure(item.bounds.every((v,i)=>Math.abs(v-expected[i])<0.1),'No se pudo verificar el desplazamiento del objeto.')
     }
-    if(action.kind==='text') ensure(item.text===action.text,'El texto guardado no coincide. No se aplicó la edición.')
+    if(action.kind==='text') {
+      ensure(item.text===action.text,'El texto guardado no coincide. No se aplicó la edición.')
+      if(original.embedded) ensure(item.embedded&&item.font===original.font,'No se pudo verificar la conservación de la fuente incrustada. No se aplicó la edición.')
+    }
     if(action.kind==='fill') ensure(item.color===action.color.toLowerCase(),'No se pudo verificar el relleno.')
     if(action.kind==='stroke') ensure(item.stroke===action.color.toLowerCase()&&Math.abs((item.strokeWidth??-1)-action.width)<0.01,'No se pudo verificar el contorno.')
     if(action.kind==='image') ensure(item.pixels?.[0]===action.width&&item.pixels?.[1]===action.height,'No se pudo verificar la imagen guardada.')

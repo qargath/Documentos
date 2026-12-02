@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
+import { viewportDelta } from '../pdf/edit-geometry'
 import type { VisualObject, EditInspectionModel } from '../hooks/useEditInspection'
 import { actionIcons, Icon } from './icons'
 
@@ -44,12 +45,9 @@ export function EditStage({ model, pageCount, busy }: { model: EditInspectionMod
     if(!d||d.pid!==e.pointerId||!preview||!sheet.current) return
     const dx=e.clientX-d.x,dy=e.clientY-d.y
     if(Math.hypot(dx,dy)<4)return
-    // The preview transform was generated at a known raster scale.
-    const scale=sheet.current.clientWidth/preview.width
-    const rasterScale=Math.min(2,1800/Math.max(preview.width,preview.height))
-    const [a,b,c,dd]=preview.inverse
-    const x=dx/scale*rasterScale,y=dy/scale*rasterScale
-    void model.apply({kind:'transform',index:d.index,dx:a*x+c*y,dy:b*x+dd*y,sx:1,sy:1,angle:0},'Mover objeto')
+    const box=sheet.current.getBoundingClientRect()
+    const [pdfX,pdfY]=viewportDelta(dx,dy,preview.inverse,box.width,box.height,preview.width,preview.height)
+    void model.apply({kind:'transform',index:d.index,dx:pdfX,dy:pdfY,sx:1,sy:1,angle:0},'Mover objeto')
   }
   return (
     <section className="flex min-h-0 flex-1 flex-col">
@@ -189,7 +187,7 @@ function ObjectControls({object,model,disabled}:{object:VisualObject;model:EditI
     {object.type===1&&object.text&&<section className="space-y-2">
       <h3 className={heading}>Editar texto</h3>
       <textarea className={inputClass} aria-label="Nuevo texto" rows={3} value={text} disabled={locked} onChange={e=>setText(e.target.value)}/>
-      {object.embedded&&<p className="text-xs text-muted">Fuente incrustada. Los caracteres ausentes en la fuente se rechazan.</p>}
+      {object.embedded&&<p className="text-xs text-muted">Fuente incrustada. Se buscan los caracteres en el mismo recurso tipográfico de todo el PDF; si no se pueden verificar, la edición se rechaza.</p>}
       <button type="button" className={button} disabled={locked||!text.trim()||text===object.text} onClick={()=>void model.apply({kind:'text',index:object.index,text},'Modificar texto')}>Aplicar texto</button>
     </section>}
     {(object.type===1||(object.type===2&&object.filled))&&object.color&&<section>

@@ -1,8 +1,21 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
-import { createInspectionEngine, inspectPage } from '../src/pdf/edit-inspection.ts'
+import { viewportRectangle, inverseLinear, viewportDelta } from '../src/pdf/edit-geometry.ts'
+import { missingFontCharacters } from '../src/pdf/edit-fonts.ts'
+import { createInspectionEngine, inspectPage, withDocumentPage } from '../src/pdf/edit-inspection.ts'
 import { editObject } from '../src/pdf/edit-object.ts'
+
+// Regression: the editor must not depend on removed PDF.js viewport methods.
+assert.deepEqual(viewportRectangle([10,20,30,40],[1,0,0,-1,0,100],100,100),[.1,.6,.2,.2])
+assert.deepEqual(viewportRectangle([10,20,30,40],[0,1,1,0,0,0],100,100),[.2,.1,.2,.2])
+assert.deepEqual(viewportRectangle([30,40,50,60],[2,0,0,-2,-40,160],160,120),[.125,1/3,.25,1/3])
+assert.deepEqual(viewportRectangle([10,20,30,40],[-1,0,0,1,100,0],100,100),[.7,.2,.2,.2])
+assert.deepEqual(viewportRectangle([10,20,30,40],[0,-1,-1,0,100,100],100,100),[.6,.7,.2,.2])
+assert.deepEqual(viewportDelta(20,40,inverseLinear([1,0,0,-1,0,100]),200,200,100,100),[10,-20])
+assert.deepEqual(viewportDelta(20,40,inverseLinear([0,1,1,0,0,0]),200,200,100,100),[20,10])
+assert.throws(()=>inverseLinear([0,0,0,0,0,0]))
+console.log('coordenadas del editor ok')
 
 const wasm = new Uint8Array(readFileSync(new URL('../node_modules/@embedpdf/pdfium/dist/pdfium.wasm', import.meta.url)))
 const engine = await createInspectionEngine(wasm.buffer)
@@ -65,3 +78,21 @@ assert.equal(inspectPage(engine,scanBytes,0).imageOnly,true)
 assert.throws(()=>editObject(engine,scanBytes,0,{kind:'delete',index:0}),/OCR/)
 assert.deepEqual(bytes,original)
 console.log('edición nativa y original inmutable ok')
+
+const fontDoc=await PDFDocument.create()
+const sameFace=await fontDoc.embedFont(StandardFonts.Helvetica)
+const otherFace=await fontDoc.embedFont(StandardFonts.Courier)
+fontDoc.addPage([300,300]).drawText('ABC',{font:sameFace,x:10,y:200})
+const otherPage=fontDoc.addPage([300,300])
+otherPage.drawText('XYZ',{font:sameFace,x:10,y:200})
+otherPage.drawText('Q',{font:otherFace,x:10,y:150})
+const fontBytes=await fontDoc.save()
+const fontOriginal=fontBytes.slice()
+withDocumentPage(engine,fontBytes,0,(nativeDoc,page)=>{
+  const object=engine.FPDFPage_GetObject(page,0)
+  const font=engine.FPDFTextObj_GetFont(object)
+  assert.ok(font)
+  assert.deepEqual(missingFontCharacters(engine,nativeDoc,page,0,font,'AXZQ'),['Q'])
+})
+assert.deepEqual(fontBytes,fontOriginal)
+console.log('cobertura del recurso tipográfico ok')

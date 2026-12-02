@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.2.2",
+    "date": "2026-12-02",
+    "title": "Coordenadas y fuentes del editor",
+    "fixed": [
+      "Se reemplaza el método de conversión de rectángulos eliminado por PDF.js 6.4.299. El lienzo y la selección utilizan la matriz de la página, incluyendo rotación y recorte."
+    ],
+    "changed": [
+      "El editor comprueba los caracteres de las fuentes incrustadas en el mismo recurso tipográfico de todas las páginas. No sustituye automáticamente la fuente si falta cobertura."
+    ]
+  },
+  {
     "version": "0.2.1",
     "date": "2026-12-02",
     "title": "Edición de objetos PDF",

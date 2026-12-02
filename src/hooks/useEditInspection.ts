@@ -3,6 +3,7 @@ import type { DocFile, DocPage } from '../document'
 import type { EditAction } from '../pdf/edit-object'
 import type { Inspection, PdfObject } from '../pdf/edit-inspection'
 import { loadPdf } from '../pdf/thumbs'
+import { viewportRectangle, inverseLinear, type InverseLinear } from '../pdf/edit-geometry'
 
 export type VisualObject = PdfObject & { rect: [number, number, number, number] }
 type Preview = {
@@ -13,7 +14,7 @@ type Preview = {
   total: number
   imageOnly: boolean
   protected: boolean
-  inverse: [number, number, number, number]
+  inverse: InverseLinear
 }
 type PageResult = { file: DocFile; pageId: string; data: Preview }
 type PageError = { file: DocFile; pageId: string; message: string }
@@ -98,23 +99,18 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
           const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'))
           canvas.width = 0; canvas.height = 0
           if (!blob) throw new Error('No se pudo dibujar la página.')
-          return { blob, base, viewport }
+          return { blob, base }
         }
         const [data, rendered] = await Promise.all([inspection, render()])
         if (stopped) return
-        const { base, viewport, blob } = rendered
-        const objects = data.objects.map(o => {
-          const [x1, y1, x2, y2] = viewport.convertToViewportRectangle(o.bounds)
-          const rect: VisualObject['rect'] = [
-            Math.min(x1,x2)/viewport.width, Math.min(y1,y2)/viewport.height,
-            Math.abs(x2-x1)/viewport.width, Math.abs(y2-y1)/viewport.height,
-          ]
-          return { ...o, rect }
-        })
+        const { base, blob } = rendered
+        const objects = data.objects.map(o => ({
+          ...o, rect: viewportRectangle(o.bounds,base.transform,base.width,base.height),
+        }))
         objectUrl = URL.createObjectURL(blob)
         setResult({ file: targetFile, pageId: targetId, data: {
           url: objectUrl, width: base.width, height: base.height, objects, total: data.total, imageOnly: data.imageOnly, protected: data.protected,
-          inverse: (() => { const [a,b,c,d] = viewport.transform; const det=a*d-b*c; return [d/det,-b/det,-c/det,a/det].map(v=>v) as Preview['inverse'] })(),
+          inverse: inverseLinear(base.transform),
         } })
       } catch (err) {
         if (!stopped) setFailure({ file: targetFile, pageId: targetId, message: err instanceof Error ? err.message : String(err) })

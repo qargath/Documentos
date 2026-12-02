@@ -117,6 +117,6 @@ Un PDF con contraseña no se puede abrir.
 
 ## Editar PDF
 
-Debajo de Proteger está Editar PDF. Selecciona texto, imágenes o trazados de la página. Puedes cambiar texto de una línea, relleno y contorno, mover (también arrastrando), escalar, rotar, eliminar y reemplazar imágenes PNG, JPEG o WebP. Los grupos y sombreados todavía no admiten edición. Las fuentes incrustadas pueden limitar caracteres nuevos. No hay OCR; las páginas de solo imágenes y los PDF protegidos no se editan.
+Debajo de Proteger está Editar PDF. Selecciona texto, imágenes o trazados de la página. Puedes cambiar texto de una línea, relleno y contorno, mover (también arrastrando), escalar, rotar, eliminar y reemplazar imágenes PNG, JPEG o WebP. Los grupos y sombreados todavía no admiten edición. Las fuentes incrustadas pueden limitar caracteres nuevos: se buscan los caracteres en el mismo recurso tipográfico de todo el documento. Si no se pueden verificar o conservar la fuente al guardar, se rechaza el cambio; no hay sustitución automática. No hay OCR; las páginas de solo imágenes y los PDF protegidos no se editan.
 
 Las ediciones quedan en el documento de trabajo y en su historial, sin escribir el archivo importado. Usa Preparar PDF y Descargar para generar una copia `-editado.pdf`. Revisa siempre el resultado, especialmente si el PDF contiene composición compleja. No se rasterizan las páginas al guardar.
