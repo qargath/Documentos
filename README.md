@@ -124,3 +124,7 @@ Las ediciones quedan en el documento de trabajo y en su historial, sin escribir 
 ### Escribir en la página
 
 Haz doble clic sobre un objeto de texto horizontal de una línea. El cursor se sitúa en el carácter más cercano al punto pulsado, usando las cajas de caracteres cuando están disponibles. Enter o salir del campo confirma; Escape cancela. Borrar todo el texto elimina ese objeto de la copia de trabajo. El panel derecho queda para propiedades, incluido tamaño tipográfico. La vista de edición es temporal y puede usar una representación tipográfica aproximada; el PDF final conserva la fuente original o rechaza la edición. No se escribe el archivo importado. Texto girado y bloques compuestos se mantienen pendientes para la escritura directa.
+
+### Modificadores de arrastre
+
+Arrastra para mover. Shift limita el desplazamiento al eje dominante del lienzo (horizontal o vertical); suéltalo para recuperar libertad sin terminar el arrastre. Alt duplica una vez que el desplazamiento supera el umbral de arrastre, aunque luego se suelte Alt. Shift + Alt combina ambos comportamientos. La guía punteada indica el destino, con un signo + para una copia. Escape o perder el foco cancela. Se confirma al soltar el mouse, como una sola acción del historial. Las copias nativas de texto, trazados e imágenes se verifican antes de entrar en caché; si no se pueden validar, no se aplica la acción.

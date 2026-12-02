@@ -4,6 +4,7 @@ import { inspectLoadedPage, inspectPage, readBytes, withDocumentPage, withMemory
 export type EditAction =
   | { kind:'text'; index:number; text:string }
   | { kind:'transform'; index:number; dx:number; dy:number; sx:number; sy:number; angle:number }
+  | { kind:'duplicate'; index:number; dx:number; dy:number }
   | { kind:'fill'; index:number; color:string }
   | { kind:'fontSize'; index:number; size:number }
   | { kind:'stroke'; index:number; color:string; width:number }
@@ -55,19 +56,71 @@ function replaceImage(e:Engine,page:number,obj:number,action:Extract<EditAction,
   } finally {e.FPDFBitmap_Destroy(bmp)}
 }
 
+// Import a temporary page into the SAME destination document. Transfer ownership
+// of its selected native object, not its bitmap or a reconstructed text run.
+// Resources imported with the page remain in the destination document. Generate
+// the destination content before deleting the temporary page.
+function duplicateNative(e:Engine,bytes:Uint8Array,doc:number,page:number,pageIndex:number,item:PdfObject,dx:number,dy:number) {
+  ensure([dx,dy].every(Number.isFinite)&&Math.abs(dx)<=100000&&Math.abs(dy)<=100000,'Desplazamiento fuera de rango.')
+  const tempIndex=e.FPDF_GetPageCount(doc)
+  withDocumentPage(e,bytes,pageIndex,(sourceDoc,_sourcePage)=>{
+    withMemory(e,4,p=>{
+      e.pdfium.setValue(p,pageIndex,'i32')
+      ensure(e.FPDF_ImportPagesByIndex(doc,sourceDoc,p,1,tempIndex),'No se pudo copiar la página temporal.')
+    })
+    const temp=e.FPDF_LoadPage(doc,tempIndex)
+    ensure(temp,'No se pudo abrir la página temporal.')
+    try {
+      const clone=e.FPDFPage_GetObject(temp,item.index)
+      ensure(clone&&e.FPDFPageObj_GetType(clone)===item.type,'No se pudo identificar la copia del objeto.')
+      ensure(e.FPDFPage_RemoveObject(temp,clone),'No se pudo separar la copia.')
+      let transferred=false
+      try {
+        withMemory(e,24,p=>{
+          ;[1,0,0,1,dx,dy].forEach((v,i)=>e.pdfium.setValue(p+i*4,v,'float'))
+          ensure(e.FPDFPageObj_TransformF(clone,p),'No se pudo desplazar la copia.')
+        })
+        e.FPDFPage_InsertObject(page,clone)
+        transferred=true
+        ensure(e.FPDFPage_GenerateContent(page),'No se pudo regenerar la página con la copia.')
+      } finally {if(!transferred)e.FPDFPageObj_Destroy(clone)}
+    } finally {e.FPDF_ClosePage(temp)}
+    e.FPDFPage_Delete(doc,tempIndex)
+    ensure(e.FPDF_GetPageCount(doc)===tempIndex,'No se pudo retirar la página temporal.')
+  })
+}
+
+function verifyDuplicate(source:PdfObject,copy:PdfObject|undefined,dx:number,dy:number) {
+  ensure(copy&&copy.type===source.type,'No se pudo verificar el tipo de la copia.')
+  ensure(copy.bounds.every((v,i)=>Math.abs(v-source.bounds[i]-(i%2===0?dx:dy))<0.1),'No se pudo verificar la posición de la copia.')
+  for(const key of ['text','font','embedded','size','color','alpha','stroke','strokeAlpha','strokeWidth','filled','stroked','renderMode'] as const) {
+    const a=source[key],b=copy[key]
+    ensure(typeof a==='number'&&typeof b==='number'?Math.abs(a-b)<0.01:a===b,'No se pudo verificar una propiedad de la copia: '+key+'.')
+  }
+  if(source.pixels)ensure(copy.pixels?.[0]===source.pixels[0]&&copy.pixels?.[1]===source.pixels[1],'No se pudo verificar la imagen duplicada.')
+}
+
 export function editObject(e:Engine,bytes:Uint8Array,pageIndex:number,action:EditAction):Uint8Array {
   let original:PdfObject|undefined
   let originalTotal=0
+  let originalPages=0
+  let originalObjects:PdfObject[]=[]
   const output=withDocumentPage(e,bytes,pageIndex,(doc,page)=>{
     const info=inspectLoadedPage(e,doc,page)
     ensure(!info.protected,'No se permite editar PDF protegidos.')
     ensure(!info.imageOnly,'Página de solo imágenes: no se edita sin OCR.')
     const item=info.objects.find(o=>o.index===action.index)
     ensure(item&&[1,2,3].includes(item.type),'Este objeto todavía no admite edición.')
-    original=item;originalTotal=info.total
+    original=item;originalTotal=info.total;originalPages=e.FPDF_GetPageCount(doc)
+    originalObjects=info.objects
     const obj=e.FPDFPage_GetObject(page,item.index)
     ensure(obj,'El objeto ya no existe.')
     switch(action.kind) {
+      case 'duplicate': {
+        duplicateNative(e,bytes,doc,page,pageIndex,item,action.dx,action.dy)
+        // The destination content was generated before removing the temporary page.
+        return saveDocument(e,doc)
+      }
       case 'text': {
         ensure(item.type===1&&item.text&&action.text.trim()&&action.text.length<=10000&&!/[\r\n\u0000]/.test(action.text),'Introduce texto válido de una sola línea.')
         const font=e.FPDFTextObj_GetFont(obj)
@@ -139,7 +192,13 @@ export function editObject(e:Engine,bytes:Uint8Array,pageIndex:number,action:Edi
   // Validate actual serialized output before it enters the cache.
   const after=inspectPage(e,output,pageIndex)
   ensure(original,'No se identificó el objeto original.')
-  ensure(after.total===originalTotal-(action.kind==='delete'?1:0),'La estructura de objetos cambió inesperadamente. No se aplicó la edición.')
+  ensure(after.total===originalTotal+(action.kind==='duplicate'?1:action.kind==='delete'?-1:0),'La estructura de objetos cambió inesperadamente. No se aplicó la edición.')
+  if(action.kind==='duplicate') {
+    withDocumentPage(e,output,pageIndex,(doc,_page)=>ensure(e.FPDF_GetPageCount(doc)===originalPages,'Cambió la cantidad de páginas. No se aplicó la edición.'))
+    for(const before of originalObjects)verifyDuplicate(before,after.objects.find(o=>o.index===before.index),0,0)
+    verifyDuplicate(original,after.objects.find(o=>o.index===originalTotal),action.dx,action.dy)
+    return output
+  }
   if(action.kind!=='delete') {
     const item=after.objects.find(o=>o.index===action.index)
     ensure(item&&item.type===original.type,'No se pudo verificar el objeto guardado.')

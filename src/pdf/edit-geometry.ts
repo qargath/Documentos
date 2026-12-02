@@ -62,3 +62,12 @@ export function viewportPoint(x:number,y:number,matrix:readonly number[],width:n
   const [a,b,c,d,e,f]=checkedMatrix(matrix)
   return [(a*x+c*y+e)/width,(b*x+d*y+f)/height]
 }
+
+
+export type DragMotion = {x:number;y:number;duplicate:boolean}
+export function dragMotion(dx:number,dy:number,shift:boolean,alt:boolean,duplicate:boolean):DragMotion {
+  // Alt is latched once a real drag starts; releasing Alt cannot move the original.
+  const copy=duplicate||(alt&&Math.hypot(dx,dy)>=4)
+  if(!shift)return {x:dx,y:dy,duplicate:copy}
+  return Math.abs(dx)>=Math.abs(dy)?{x:dx,y:0,duplicate:copy}:{x:0,y:dy,duplicate:copy}
+}

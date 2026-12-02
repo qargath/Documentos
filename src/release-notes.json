@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.2.4",
+    "date": "2026-12-02",
+    "title": "Manipulación con modificadores",
+    "added": [
+      "Shift restringe el arrastre a los ejes horizontal o vertical; al soltarlo se recupera el movimiento libre.",
+      "Alt duplica el objeto; Shift + Alt duplica con restricción de eje. Una vez iniciada la copia, soltar Alt no mueve el original.",
+      "La duplicación se registra como una acción de historial y mantiene seleccionada la copia."
+    ],
+    "changed": [
+      "Guía de desplazamiento en el lienzo, cancelación con Escape o pérdida de foco."
+    ]
+  },
+  {
     "version": "0.2.3",
     "date": "2026-12-02",
     "title": "Edición directa en la página",

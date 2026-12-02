@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
-import { viewportRectangle, inverseLinear, viewportDelta, caretFromGlyphs } from '../src/pdf/edit-geometry.ts'
+import { viewportRectangle, inverseLinear, viewportDelta, caretFromGlyphs, dragMotion } from '../src/pdf/edit-geometry.ts'
 import { missingFontCharacters } from '../src/pdf/edit-fonts.ts'
 import { createInspectionEngine, inspectPage, withDocumentPage } from '../src/pdf/edit-inspection.ts'
 import { editObject, prepareTextDraft } from '../src/pdf/edit-object.ts'
@@ -115,3 +115,38 @@ assert.equal(caretFromGlyphs('ABC',glyphs,.16,.15,[0,.1,.3,.1]),2)
 assert.equal(caretFromGlyphs('ABC',glyphs,.29,.15,[0,.1,.3,.1]),3)
 assert.equal(caretFromGlyphs('A😀B',[],.66,.1,[0,0,1,1]),3)
 console.log('edición en lienzo, cursor y tamaño tipográfico ok')
+
+
+assert.deepEqual(dragMotion(30,12,true,false,false),{x:30,y:0,duplicate:false})
+assert.deepEqual(dragMotion(-12,-30,true,false,false),{x:0,y:-30,duplicate:false})
+assert.deepEqual(dragMotion(30,12,false,true,false),{x:30,y:12,duplicate:true})
+assert.deepEqual(dragMotion(12,30,true,true,false),{x:0,y:30,duplicate:true})
+assert.deepEqual(dragMotion(12,30,false,false,true),{x:12,y:30,duplicate:true})
+assert.deepEqual(dragMotion(1,1,false,true,false),{x:1,y:1,duplicate:false})
+assert.deepEqual(dragMotion(-12,12,true,true,false),{x:-12,y:0,duplicate:true})
+for(const index of [text.index,vector.index]) {
+  const output=editObject(engine,bytes,0,{kind:'duplicate',index,dx:80,dy:0})
+  const objects=inspectPage(engine,output,0)
+  assert.equal(objects.total,result.total+1)
+  assert.equal((await PDFDocument.load(output)).getPageCount(),2)
+  assert.deepEqual(inspectPage(engine,output,1),inspectPage(engine,bytes,1))
+  const srcObj=result.objects.find(o=>o.index===index)!
+  const retained=objects.objects.find(o=>o.index===index)!
+  const copy=objects.objects.find(o=>o.index===result.total)!
+  assert.deepEqual(retained.bounds,srcObj.bounds)
+  assert.equal(copy.type,srcObj.type)
+  assert.equal(copy.text,srcObj.text)
+  assert.equal(copy.font,srcObj.font)
+  assert.ok(Math.abs(copy.bounds[0]-srcObj.bounds[0]-80)<.1)
+  assert.ok(Math.abs(copy.bounds[1]-srcObj.bounds[1])<.1)
+  assert.deepEqual(bytes,original)
+}
+const imageCopy=editObject(engine,withImage,0,{kind:'duplicate',index:im.index,dx:0,dy:60})
+const imageCopyInfo=inspectPage(engine,imageCopy,0)
+assert.equal(imageCopyInfo.total,inspectPage(engine,withImage,0).total+1)
+const duplicatedImage=imageCopyInfo.objects.at(-1)!
+assert.equal(duplicatedImage.type,3)
+assert.deepEqual(duplicatedImage.pixels,im.pixels)
+assert.ok(Math.abs(duplicatedImage.bounds[1]-im.bounds[1]-60)<.1)
+assert.deepEqual(withImage,imageBefore)
+console.log('modificadores de arrastre y duplicación nativa ok')

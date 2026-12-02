@@ -29,6 +29,7 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
   const [drafting,setDrafting]=useState(false)
   const [editError, setEditError] = useState<string | null>(null)
   const mutationLock = useRef(false)
+  const pendingSelection=useRef<{pageId:string;source:DocFile;index:number}|null>(null)
   const context = useRef({files, pages, active, onCommit})
   context.current = {files, pages, active, onCommit}
   const worker = useRef<Worker | null>(null)
@@ -118,6 +119,11 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
           return {...o,rect,visualGlyphs,baseline,horizontal,fontPixels}
         })
         objectUrl = URL.createObjectURL(blob)
+        const nextSelection=pendingSelection.current
+        if(nextSelection&&nextSelection.pageId===targetId&&nextSelection.source!==targetFile) {
+          pendingSelection.current=null
+          if(objects.some(o=>o.index===nextSelection.index))setSelectedIndex(nextSelection.index)
+        }
         setResult({ file: targetFile, pageId: targetId, data: {
           url: objectUrl, width: base.width, height: base.height, objects, total: data.total, imageOnly: data.imageOnly, protected: data.protected,
           inverse: inverseLinear(base.transform),
@@ -174,6 +180,7 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
       })
       const now=context.current
       if(activePage.current!==currentId||!now.active||!now.files.includes(file)||now.pages!==pages) throw new Error('El documento cambió durante la edición. No se aplicó la copia.')
+      if(action.kind==='duplicate'&&currentId!==undefined)pendingSelection.current={pageId:currentId,source:file,index:preview.total}
       now.onCommit(file,result,label)
       return true
     } catch(error) {setEditError(error instanceof Error?error.message:String(error)); return false}

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent, type MouseEvent } from 'react'
 import { InlineTextEditor } from './InlineTextEditor'
-import { caretFromGlyphs, viewportDelta } from '../pdf/edit-geometry'
+import { caretFromGlyphs, viewportDelta, dragMotion, type DragMotion } from '../pdf/edit-geometry'
 import type { VisualObject, EditInspectionModel } from '../hooks/useEditInspection'
 import { actionIcons, Icon } from './icons'
 
@@ -12,8 +12,8 @@ export function EditStage({ model, pageCount, busy }: { model: EditInspectionMod
   const { preview, error, loading, pageIndex, move, zoom, setZoom, selectedIndex, select } = model
   const scroll = useRef<HTMLDivElement>(null)
   const sheet = useRef<HTMLDivElement>(null)
-  const drag = useRef<{index:number;x:number;y:number;pid:number}|null>(null)
-  const [offset,setOffset]=useState<{index:number;x:number;y:number}|null>(null)
+  const drag = useRef<{index:number;x:number;y:number;pid:number;url:string;target:HTMLButtonElement;lastX:number;lastY:number;copy:boolean}|null>(null)
+  const [offset,setOffset]=useState<({index:number}&DragMotion)|null>(null)
   const [available, setAvailable] = useState(600)
   const [draft,setDraft]=useState<{url:string;object:VisualObject;caret:number}|null>(null)
   const activeDraft=draft&&draft.url===preview?.url?draft:null
@@ -34,7 +34,7 @@ export function EditStage({ model, pageCount, busy }: { model: EditInspectionMod
   ) : []
   function beginText(e:MouseEvent<HTMLButtonElement>,o:VisualObject) {
     e.stopPropagation()
-    if(busy||!preview||preview.protected||preview.imageOnly||!sheet.current||o.type!==1||!o.text)return
+    if(e.altKey||e.shiftKey||busy||!preview||preview.protected||preview.imageOnly||!sheet.current||o.type!==1||!o.text)return
     if(!o.horizontal||/[\r\n]/.test(o.text))return
     const rect=sheet.current.getBoundingClientRect()
     const caret=caretFromGlyphs(o.text,o.visualGlyphs??[],(e.clientX-rect.left)/rect.width,(e.clientY-rect.top)/rect.height,o.rect)
@@ -44,27 +44,67 @@ export function EditStage({ model, pageCount, busy }: { model: EditInspectionMod
     model.setDrafting(true)
   }
   function finishText(){setDraft(null);model.setDrafting(false)}
-  function startDrag(e: PointerEvent<HTMLButtonElement>,o:VisualObject) {
-    if(busy||preview?.protected||!preview||![1,2,3].includes(o.type)||e.button!==0) return
+  function cancelDrag() {
+    const d=drag.current
+    drag.current=null
+    setOffset(null)
+    if(d&&d.target.hasPointerCapture(d.pid))d.target.releasePointerCapture(d.pid)
+  }
+  useEffect(()=>{
+    // Abort rather than commit on lost focus, Escape or an obsolete page.
+    function key(e:KeyboardEvent) {
+      const d=drag.current
+      if(!d)return
+      if(e.key==='Escape') {
+        e.preventDefault();e.stopImmediatePropagation();cancelDrag();return
+      }
+      if(e.key!=='Alt'&&e.key!=='Shift')return
+      if(e.key==='Alt')e.preventDefault()
+      const motion=dragMotion(d.lastX,d.lastY,e.shiftKey,e.altKey,d.copy)
+      d.copy=motion.duplicate
+      if(Math.hypot(d.lastX,d.lastY)>=4)setOffset({index:d.index,...motion})
+    }
+    function blur(){cancelDrag()}
+    window.addEventListener('keydown',key,true)
+    window.addEventListener('keyup',key,true)
+    window.addEventListener('blur',blur)
+    return ()=>{
+      window.removeEventListener('keydown',key,true)
+      window.removeEventListener('keyup',key,true)
+      window.removeEventListener('blur',blur)
+    }
+  },[])
+  useEffect(()=>{if(drag.current&&drag.current.url!==preview?.url)cancelDrag()},[preview?.url])
+
+  function startDrag(e:PointerEvent<HTMLButtonElement>,o:VisualObject) {
+    if(busy||preview?.protected||!preview||![1,2,3].includes(o.type)||e.button!==0)return
     e.stopPropagation()
     select(o.index)
-    drag.current={index:o.index,x:e.clientX,y:e.clientY,pid:e.pointerId}
+    drag.current={index:o.index,x:e.clientX,y:e.clientY,pid:e.pointerId,url:preview.url,target:e.currentTarget,lastX:0,lastY:0,copy:false}
     e.currentTarget.setPointerCapture(e.pointerId)
   }
   function moveDrag(e:PointerEvent<HTMLButtonElement>) {
     const d=drag.current
-    if(d&&d.pid===e.pointerId) setOffset({index:d.index,x:e.clientX-d.x,y:e.clientY-d.y})
+    if(!d||d.pid!==e.pointerId)return
+    d.lastX=e.clientX-d.x;d.lastY=e.clientY-d.y
+    const motion=dragMotion(d.lastX,d.lastY,e.shiftKey,e.altKey,d.copy)
+    d.copy=motion.duplicate
+    if(Math.hypot(d.lastX,d.lastY)>=4)setOffset({index:d.index,...motion})
+    else setOffset(null)
   }
   function endDrag(e:PointerEvent<HTMLButtonElement>) {
     const d=drag.current
-    drag.current=null;setOffset(null)
-    if(!d||d.pid!==e.pointerId||!preview||!sheet.current) return
+    if(!d||d.pid!==e.pointerId)return
     const dx=e.clientX-d.x,dy=e.clientY-d.y
-    if(Math.hypot(dx,dy)<4)return
+    const motion=dragMotion(dx,dy,e.shiftKey,e.altKey,d.copy)
+    cancelDrag()
+    if(busy||!preview||preview.url!==d.url||!sheet.current||Math.hypot(dx,dy)<4)return
     const box=sheet.current.getBoundingClientRect()
-    const [pdfX,pdfY]=viewportDelta(dx,dy,preview.inverse,box.width,box.height,preview.width,preview.height)
-    void model.apply({kind:'transform',index:d.index,dx:pdfX,dy:pdfY,sx:1,sy:1,angle:0},'Mover objeto')
+    const [pdfX,pdfY]=viewportDelta(motion.x,motion.y,preview.inverse,box.width,box.height,preview.width,preview.height)
+    if(motion.duplicate)void model.apply({kind:'duplicate',index:d.index,dx:pdfX,dy:pdfY},'Duplicar objeto')
+    else void model.apply({kind:'transform',index:d.index,dx:pdfX,dy:pdfY,sx:1,sy:1,angle:0},'Mover objeto')
   }
+  const ghost=offset?objects.find(o=>o.index===offset.index):undefined
   return (
     <section className="flex min-h-0 flex-1 flex-col">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -79,6 +119,7 @@ export function EditStage({ model, pageCount, busy }: { model: EditInspectionMod
           <button className={button} type="button" disabled={busy||zoom>=250} onClick={() => setZoom(z => Math.min(250,z+25))} aria-label="Aumentar zoom">+</button>
         </div>
       </div>
+      <p className="mb-2 text-xs text-muted">{offset?(offset.duplicate?'Duplicando objeto · ':'Moviendo objeto · ')+Math.round(offset.x)+' / '+Math.round(offset.y)+' px':'Shift: restringir eje · Alt: duplicar · Shift + Alt: duplicar alineado'}</p>
       <div ref={scroll} className="min-h-0 flex-1 overflow-auto" onClick={() => select(null)}>
         {preview ? (
           <div ref={sheet} className="relative mx-auto my-2 overflow-hidden bg-white shadow-md" style={{ width, aspectRatio: preview.width / preview.height }} onClick={event => { event.stopPropagation(); select(null) }}>
@@ -95,11 +136,13 @@ export function EditStage({ model, pageCount, busy }: { model: EditInspectionMod
                 onPointerDown={e=>startDrag(e,o)}
                 onPointerMove={moveDrag}
                 onPointerUp={endDrag}
-                onPointerCancel={()=>{drag.current=null;setOffset(null)}}
+                onPointerCancel={cancelDrag}
+                onLostPointerCapture={()=>{if(drag.current?.index===o.index)cancelDrag()}}
                 className={'absolute border focus-visible:outline-2 focus-visible:outline-stamp '+(selectedIndex===o.index ? 'z-10 border-stamp bg-stamp/15' : 'border-transparent hover:border-stamp hover:bg-stamp/10')}
-                style={{ left:o.rect[0]*100+'%',top:o.rect[1]*100+'%',width:Math.max(.2,o.rect[2]*100)+'%',height:Math.max(.2,o.rect[3]*100)+'%',touchAction:'none',cursor:!busy&&!preview.protected&&[1,2,3].includes(o.type)?'move':'default',transform:offset?.index===o.index?'translate('+offset.x+'px,'+offset.y+'px)':undefined }}
+                style={{ left:o.rect[0]*100+'%',top:o.rect[1]*100+'%',width:Math.max(.2,o.rect[2]*100)+'%',height:Math.max(.2,o.rect[3]*100)+'%',touchAction:'none',cursor:!busy&&!preview.protected&&[1,2,3].includes(o.type)?'move':'default',transform:undefined }}
               />
             ))}
+            {offset&&ghost&&<div aria-hidden="true" className="pointer-events-none absolute z-30 border-2 border-dashed border-stamp bg-stamp/10" style={{left:ghost.rect[0]*100+'%',top:ghost.rect[1]*100+'%',width:Math.max(.2,ghost.rect[2]*100)+'%',height:Math.max(.2,ghost.rect[3]*100)+'%',transform:'translate('+offset.x+'px,'+offset.y+'px)'}}>{offset.duplicate&&<span className="absolute -right-2 -top-2 grid h-5 w-5 place-items-center rounded-full bg-stamp text-xs font-bold text-white">+</span>}</div>}
             {activeDraft&&<InlineTextEditor key={activeDraft.url+'-'+activeDraft.object.index} object={activeDraft.object} caret={activeDraft.caret} pageWidth={width} pageHeight={width*preview.height/preview.width} viewportWidth={preview.width} model={model} onFinish={finishText} />}
           </div>
         ) : (
@@ -232,7 +275,7 @@ function ObjectControls({object,model,disabled}:{object:VisualObject;model:EditI
         {([[dx,setDx,'Mover X (pt)'],[dy,setDy,'Mover Y (pt)'],[sx,setSx,'Escala X (%)'],[sy,setSy,'Escala Y (%)'],[angle,setAngle,'Rotación (°)']] as [string,(v:string)=>void,string][]).map(([value,set,label])=><label key={label} className="text-xs text-muted">{label}<input type="number" step="any" className={inputClass} value={value} disabled={locked} onChange={e=>set(e.target.value)}/></label>)}
       </div>
       <button type="button" className={button} disabled={locked||!validTransform} onClick={()=>void model.apply({kind:'transform',index:object.index,dx:Number(dx),dy:Number(dy),sx:Number(sx)/100,sy:Number(sy)/100,angle:Number(angle)},'Transformar objeto')}>Aplicar transformación</button>
-      <p className="text-xs text-muted">Y positivo hacia arriba. También puedes arrastrar objetos en la página.</p>
+      <p className="text-xs text-muted">Y positivo hacia arriba. Arrastra con Shift para restringir el eje o con Alt para duplicar.</p>
     </section>
     <button type="button" className={button+' text-stamp'} disabled={locked} onClick={()=>{if(window.confirm('¿Eliminar este objeto de la copia de trabajo?'))void model.apply({kind:'delete',index:object.index},'Eliminar objeto')}}>Eliminar objeto</button>
   </div>
