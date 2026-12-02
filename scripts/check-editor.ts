@@ -3,10 +3,10 @@ import fontkit from '@pdf-lib/fontkit'
 import { readFontPermission, permitsFontEditing, analyzeFont } from '../src/pdf/font-engine.ts'
 import { readFileSync } from 'node:fs'
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
-import { viewportRectangle, inverseLinear, viewportDelta, caretFromGlyphs, dragMotion } from '../src/pdf/edit-geometry.ts'
+import { viewportRectangle, inverseLinear, viewportDelta, caretFromGlyphs, dragMotion, toggleObjectSelection } from '../src/pdf/edit-geometry.ts'
 import { missingFontCharacters } from '../src/pdf/edit-fonts.ts'
 import { createInspectionEngine, inspectPage, readIsolatedText, withDocumentPage } from '../src/pdf/edit-inspection.ts'
-import { editObject, prepareTextDraft } from '../src/pdf/edit-object.ts'
+import { editObject, editSelection, prepareTextDraft } from '../src/pdf/edit-object.ts'
 
 // Regression: the editor must not depend on removed PDF.js viewport methods.
 assert.deepEqual(viewportRectangle([10,20,30,40],[1,0,0,-1,0,100],100,100),[.1,.6,.2,.2])
@@ -227,3 +227,35 @@ assert.equal(permitsFontEditing(readFontPermission(sfnt(12,4))),false)
 assert.equal(permitsFontEditing(readFontPermission(new Uint8Array(3))),false)
 assert.equal(analyzeFont(new Uint8Array(4)).hasGlyph('A'),false)
 console.log('permisos tipográficos ok')
+
+
+assert.deepEqual(toggleObjectSelection([1,3],2),[1,2,3])
+assert.deepEqual(toggleObjectSelection([1,3],3),[1])
+assert.deepEqual(toggleObjectSelection([1],1),[])
+const groupIndices=[text.index,vector.index].sort((a,b)=>a-b)
+const groupBefore=inspectPage(engine,withImage,0)
+for(const duplicate of [false,true]) {
+  const output=editSelection(engine,withImage,0,{kind:'selection',indices:[...groupIndices].reverse(),dx:12,dy:-10,duplicate})
+  const after=inspectPage(engine,output,0)
+  assert.equal(after.total,groupBefore.total+(duplicate?2:0))
+  for(const [i,index] of groupIndices.entries()) {
+    const before=groupBefore.objects.find(o=>o.index===index)!
+    const changed=after.objects.find(o=>o.index===(duplicate?groupBefore.total+i:index))!
+    assert.equal(changed.type,before.type)
+    assert.ok(changed.bounds.every((v,j)=>Math.abs(v-before.bounds[j]-(j%2===0?12:-10))<.1))
+    if(duplicate)assert.deepEqual(after.objects.find(o=>o.index===index)?.bounds,before.bounds)
+  }
+  assert.equal(readIsolatedText(engine,output,0,duplicate?groupBefore.total+groupIndices.indexOf(text.index):text.index),'Hola mundo')
+  assert.deepEqual(after.objects.find(o=>o.index===im.index)?.bounds,im.bounds)
+  assert.equal((await PDFDocument.load(output)).getPageCount(),2)
+  assert.deepEqual(withImage,imageBefore)
+}
+const mixedIndices=[text.index,vector.index,im.index].sort((a,b)=>a-b)
+const mixedCopy=editSelection(engine,withImage,0,{kind:'selection',indices:mixedIndices,dx:0,dy:20,duplicate:true})
+const mixedInfo=inspectPage(engine,mixedCopy,0)
+assert.equal(mixedInfo.total,groupBefore.total+3)
+assert.deepEqual(mixedInfo.objects.find(o=>o.index===groupBefore.total+mixedIndices.indexOf(im.index))?.pixels,im.pixels)
+assert.throws(()=>editSelection(engine,withImage,0,{kind:'selection',indices:[text.index,999999],dx:12,dy:0,duplicate:false}),/no editables/)
+assert.throws(()=>editSelection(engine,withImage,0,{kind:'selection',indices:[text.index,text.index],dx:12,dy:0,duplicate:true}),/Selección/)
+assert.deepEqual(withImage,imageBefore)
+console.log('selección múltiple y transacciones de grupo ok')

@@ -71,3 +71,8 @@ export function dragMotion(dx:number,dy:number,shift:boolean,alt:boolean,duplica
   if(!shift)return {x:dx,y:dy,duplicate:copy}
   return Math.abs(dx)>=Math.abs(dy)?{x:dx,y:0,duplicate:copy}:{x:0,y:dy,duplicate:copy}
 }
+
+
+export function toggleObjectSelection(selection:readonly number[],index:number):number[] {
+  return selection.includes(index)?selection.filter(id=>id!==index):[...selection,index].sort((a,b)=>a-b)
+}

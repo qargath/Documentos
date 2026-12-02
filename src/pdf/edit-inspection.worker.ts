@@ -1,9 +1,9 @@
 import wasmUrl from '@embedpdf/pdfium/pdfium.wasm?url'
 import { createInspectionEngine, inspectPage } from './edit-inspection'
-import { editObject, prepareTextDraft, type EditAction } from './edit-object'
+import { editObject, editSelection, prepareTextDraft, type EditRequest } from './edit-object'
 
 let engine: ReturnType<typeof createInspectionEngine> | undefined
-self.addEventListener('message', async (event: MessageEvent<{ id: number; bytes: Uint8Array; pageIndex: number; action?: EditAction; draftIndex?: number }>) => {
+self.addEventListener('message', async (event: MessageEvent<{ id: number; bytes: Uint8Array; pageIndex: number; action?: EditRequest; draftIndex?: number }>) => {
   const { id, bytes, pageIndex, action, draftIndex } = event.data
   try {
     engine ??= fetch(wasmUrl).then(response => {
@@ -12,7 +12,7 @@ self.addEventListener('message', async (event: MessageEvent<{ id: number; bytes:
     }).then(createInspectionEngine)
     const instance = await engine
     if (draftIndex !== undefined) self.postMessage({id,draft:prepareTextDraft(instance,bytes,pageIndex,draftIndex)})
-    else if (action) self.postMessage({ id, bytes: editObject(instance, bytes, pageIndex, action) })
+    else if (action) self.postMessage({ id, bytes: action.kind==='selection'?editSelection(instance,bytes,pageIndex,action):editObject(instance, bytes, pageIndex, action) })
     else self.postMessage({ id, inspection: inspectPage(instance, bytes, pageIndex) })
   } catch (error) {
     self.postMessage({ id, error: error instanceof Error ? error.message : String(error) })

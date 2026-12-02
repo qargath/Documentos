@@ -12,6 +12,9 @@ export type EditAction =
   | { kind:'image'; index:number; width:number; height:number; rgba:Uint8Array }
   | { kind:'delete'; index:number }
 
+export type SelectionEdit = {kind:'selection';indices:number[];dx:number;dy:number;duplicate:boolean}
+export type EditRequest = EditAction | SelectionEdit
+
 function ensure(ok:unknown,message:string): asserts ok {
   if(!ok) throw new Error(message)
 }
@@ -61,7 +64,7 @@ function replaceImage(e:Engine,page:number,obj:number,action:Extract<EditAction,
 // of its selected native object, not its bitmap or a reconstructed text run.
 // Resources imported with the page remain in the destination document. Generate
 // the destination content before deleting the temporary page.
-function duplicateNative(e:Engine,bytes:Uint8Array,doc:number,page:number,pageIndex:number,item:PdfObject,dx:number,dy:number) {
+function duplicateNative(e:Engine,bytes:Uint8Array,doc:number,page:number,pageIndex:number,items:PdfObject[],dx:number,dy:number) {
   ensure([dx,dy].every(Number.isFinite)&&Math.abs(dx)<=100000&&Math.abs(dy)<=100000,'Desplazamiento fuera de rango.')
   const tempIndex=e.FPDF_GetPageCount(doc)
   withDocumentPage(e,bytes,pageIndex,(sourceDoc,_sourcePage)=>{
@@ -71,21 +74,29 @@ function duplicateNative(e:Engine,bytes:Uint8Array,doc:number,page:number,pageIn
     })
     const temp=e.FPDF_LoadPage(doc,tempIndex)
     ensure(temp,'No se pudo abrir la página temporal.')
+    const detached=new Map<number,number>()
     try {
-      const clone=e.FPDFPage_GetObject(temp,item.index)
-      ensure(clone&&e.FPDFPageObj_GetType(clone)===item.type,'No se pudo identificar la copia del objeto.')
-      ensure(e.FPDFPage_RemoveObject(temp,clone),'No se pudo separar la copia.')
-      let transferred=false
-      try {
+      for(const item of [...items].sort((a,b)=>b.index-a.index)) {
+        const clone=e.FPDFPage_GetObject(temp,item.index)
+        ensure(clone&&e.FPDFPageObj_GetType(clone)===item.type,'No se pudo identificar la copia del objeto.')
+        ensure(e.FPDFPage_RemoveObject(temp,clone),'No se pudo separar la copia.')
+        detached.set(item.index,clone)
+      }
+      // Preserve relative stacking order.
+      for(const item of [...items].sort((a,b)=>a.index-b.index)) {
+        const clone=detached.get(item.index)!
         withMemory(e,24,p=>{
           ;[1,0,0,1,dx,dy].forEach((v,i)=>e.pdfium.setValue(p+i*4,v,'float'))
           ensure(e.FPDFPageObj_TransformF(clone,p),'No se pudo desplazar la copia.')
         })
         e.FPDFPage_InsertObject(page,clone)
-        transferred=true
-        ensure(e.FPDFPage_GenerateContent(page),'No se pudo regenerar la página con la copia.')
-      } finally {if(!transferred)e.FPDFPageObj_Destroy(clone)}
-    } finally {e.FPDF_ClosePage(temp)}
+        detached.delete(item.index)
+      }
+      ensure(e.FPDFPage_GenerateContent(page),'No se pudo regenerar la página con las copias.')
+    } finally {
+      for(const clone of detached.values())e.FPDFPageObj_Destroy(clone)
+      e.FPDF_ClosePage(temp)
+    }
     e.FPDFPage_Delete(doc,tempIndex)
     ensure(e.FPDF_GetPageCount(doc)===tempIndex,'No se pudo retirar la página temporal.')
   })
@@ -119,7 +130,7 @@ export function editObject(e:Engine,bytes:Uint8Array,pageIndex:number,action:Edi
     if(item.type===1&&item.embedded&&action.kind!=='delete')ensure(permitsFontEditing(item.fontInfo),'La fuente incrustada no autoriza la edición o su permiso no es verificable. No se modificó la copia.')
     switch(action.kind) {
       case 'duplicate': {
-        duplicateNative(e,bytes,doc,page,pageIndex,item,action.dx,action.dy)
+        duplicateNative(e,bytes,doc,page,pageIndex,[item],action.dx,action.dy)
         // The destination content was generated before removing the temporary page.
         return saveDocument(e,doc)
       }
@@ -247,6 +258,69 @@ export function editObject(e:Engine,bytes:Uint8Array,pageIndex:number,action:Edi
   return output
 }
 
+
+// Atomic native transaction: intermediate copies never enter the workspace.
+export function editSelection(e:Engine,bytes:Uint8Array,pageIndex:number,action:SelectionEdit):Uint8Array {
+  const {dx,dy,duplicate}=action
+  const indices=[...new Set(action.indices)].sort((a,b)=>a-b)
+  ensure(indices.length>0&&indices.length===action.indices.length&&indices.every(i=>Number.isInteger(i)&&i>=0),'Selección no válida.')
+  ensure([dx,dy].every(Number.isFinite)&&Math.abs(dx)<=100000&&Math.abs(dy)<=100000,'Desplazamiento fuera de rango.')
+  const ids=new Set(indices)
+  let original:ReturnType<typeof inspectLoadedPage>|undefined
+  let pageCount=0
+  const output=withDocumentPage(e,bytes,pageIndex,(doc,page)=>{
+    const info=inspectLoadedPage(e,doc,page)
+    original=info;pageCount=e.FPDF_GetPageCount(doc)
+    ensure(!info.protected&&!info.imageOnly,'Esta página no admite edición.')
+    const items=indices.map(index=>{
+      const item=info.objects.find(o=>o.index===index)
+      ensure(item&&[1,2,3].includes(item.type),'La selección incluye objetos no editables.')
+      ensure(!(item.type===1&&item.embedded&&!permitsFontEditing(item.fontInfo)),'La selección contiene una fuente que no autoriza edición.')
+      return item
+    })
+    if(duplicate)duplicateNative(e,bytes,doc,page,pageIndex,items,dx,dy)
+    else {
+      withMemory(e,24,p=>{
+        ;[1,0,0,1,dx,dy].forEach((v,i)=>e.pdfium.setValue(p+i*4,v,'float'))
+        for(const item of items) {
+          const handle=e.FPDFPage_GetObject(page,item.index)
+          ensure(handle&&e.FPDFPageObj_TransformF(handle,p),'No se pudo mover un objeto de la selección.')
+        }
+      })
+      ensure(e.FPDFPage_GenerateContent(page),'No se pudo regenerar la página.')
+    }
+    return saveDocument(e,doc)
+  })
+  ensure(original,'No se pudo verificar la selección original.')
+  const before=original
+  const after=inspectPage(e,output,pageIndex)
+  ensure(after.total===before.total+(duplicate?indices.length:0),'La cantidad de objetos cambió inesperadamente.')
+  withDocumentPage(e,output,pageIndex,(doc,_page)=>ensure(e.FPDF_GetPageCount(doc)===pageCount,'La cantidad de páginas cambió.'))
+  const textCache=new Map<number,string>()
+  function verifyText(item:PdfObject,index:number) {
+    if(item.type!==1)return
+    let expected=textCache.get(item.index)
+    if(expected===undefined) {
+      expected=readIsolatedText(e,bytes,pageIndex,item.index)
+      textCache.set(item.index,expected)
+    }
+    if(ids.has(item.index))ensure(expected.length>0,'La selección contiene texto sin Unicode verificable.')
+    ensure(readIsolatedText(e,output,pageIndex,index)===expected,'El contenido de un objeto de texto cambió; se descartó la operación.')
+  }
+  for(const item of before.objects) {
+    const retained=after.objects.find(o=>o.index===item.index)
+    const moved=!duplicate&&ids.has(item.index)
+    verifyDuplicate(item,retained,moved?dx:0,moved?dy:0)
+    if(item.type===1&&(ids.has(item.index)||item.text!==retained?.text))verifyText(item,item.index)
+  }
+  if(duplicate)for(let i=0;i<indices.length;i++) {
+    const item=before.objects.find(o=>o.index===indices[i])!
+    const index=before.total+i
+    verifyDuplicate(item,after.objects.find(o=>o.index===index),dx,dy)
+    verifyText(item,index)
+  }
+  return output
+}
 
 export type TextDraftPreview={bytes:Uint8Array;fontData?:Uint8Array}
 
