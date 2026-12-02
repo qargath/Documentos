@@ -1,4 +1,4 @@
-import { PDFDocument, PDFDict, PDFName, PDFNumber, PDFRawStream, type PDFRef } from 'pdf-lib'
+import { PDFArray, PDFDocument, PDFDict, PDFName, PDFNumber, PDFRawStream, type PDFRef } from 'pdf-lib'
 
 export type CompressionSettings={mode:'lossless'|'images';dpi:number;quality:number}
 export type CompressionResult={bytes:Uint8Array;before:number;after:number;streams:number;images:number;skipped:number;note?:string}
@@ -59,7 +59,9 @@ function candidate(stream:PDFRawStream):ImageCandidate|null {
 function imageSafe(doc:PDFDocument) {
   if(['AcroForm','OCProperties','StructTreeRoot','Perms','Collection','Extensions'].some(k=>has(doc.catalog,k)))return false
   for(const page of doc.getPages()) {
-    if(has(page.node,'Annots')||has(page.node,'UserUnit')||has(page.node,'StructParents'))return false
+    const annots=page.node.context.lookup(page.node.get(name('Annots')))
+    if((annots!==undefined&&(!(annots instanceof PDFArray)||annots.size()>0))||has(page.node,'UserUnit')||has(page.node,'StructParents'))return false
+    if(page.node.Resources()?.has(name('Pattern')))return false
   }
   // Nested forms, Type3 glyphs and patterns can hide image placements.
   // Do not downsample or recompress if not all uses can be enumerated.
@@ -69,12 +71,18 @@ function imageSafe(doc:PDFDocument) {
   }
   return true
 }
+function checkSignature(doc:PDFDocument) {
+  if(has(doc.catalog,'Perms')||doc.context.enumerateIndirectObjects().some(([,o])=>o instanceof PDFDict&&(getName(o,'Type')==='/Sig'||getName(o,'FT')==='/Sig'||has(o,'ByteRange'))))throw new Error('No se comprimen documentos firmados o con campos de firma.')
+}
+export async function validateCompressionSource(bytes:Uint8Array):Promise<void> {
+  checkSignature(await PDFDocument.load(bytes,{updateMetadata:false}))
+}
 export async function compressPdf(bytes:Uint8Array,settings:CompressionSettings,readPlacements?:PlacementReader,encode?:ImageEncoder):Promise<CompressionResult> {
   if(!['lossless','images'].includes(settings.mode)||![0,72,96,150,300,600,1200].includes(settings.dpi)||!Number.isFinite(settings.quality)||settings.quality<.1||settings.quality>1)throw new Error('Configuración de compresión no válida.')
   const doc=await PDFDocument.load(bytes,{updateMetadata:false})
   const pageCount=doc.getPageCount()
   if(!pageCount)throw new Error('El documento no tiene páginas.')
-  if(has(doc.catalog,'Perms')||doc.context.enumerateIndirectObjects().some(([,o])=>o instanceof PDFDict&&(getName(o,'Type')==='/Sig'||getName(o,'FT')==='/Sig'||has(o,'ByteRange'))))throw new Error('No se comprimen documentos firmados o con campos de firma.')
+  checkSignature(doc)
   let streams=0,images=0,skipped=0,note:string|undefined
   const entries=doc.context.enumerateIndirectObjects()
   const imageEntries:{ref:PDFRef;stream:PDFRawStream;image:ImageCandidate}[]=[]
