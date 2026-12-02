@@ -5,6 +5,7 @@ export type EditAction =
   | { kind:'text'; index:number; text:string }
   | { kind:'transform'; index:number; dx:number; dy:number; sx:number; sy:number; angle:number }
   | { kind:'fill'; index:number; color:string }
+  | { kind:'fontSize'; index:number; size:number }
   | { kind:'stroke'; index:number; color:string; width:number }
   | { kind:'image'; index:number; width:number; height:number; rgba:Uint8Array }
   | { kind:'delete'; index:number }
@@ -96,14 +97,26 @@ export function editObject(e:Engine,bytes:Uint8Array,pageIndex:number,action:Edi
         })
         break
       }
+      case 'fontSize': {
+        ensure(item.type===1&&item.size&&item.matrix,'No se pudo obtener la matriz del texto.')
+        const [a,b,c,d,x,y]=item.matrix
+        const effective=item.size*Math.hypot(c,d)
+        ensure(Number.isFinite(action.size)&&action.size>=1&&action.size<=500&&effective>0,'Tamaño tipográfico no válido.')
+        const factor=action.size/effective
+        withMemory(e,24,p=>{
+          ;[a*factor,b*factor,c*factor,d*factor,x,y].forEach((v,i)=>e.pdfium.setValue(p+i*4,v,'float'))
+          ensure(e.FPDFPageObj_SetMatrix(obj,p),'No se pudo cambiar el tamaño del texto.')
+        })
+        break
+      }
       case 'fill': {
-        ensure((item.type===1||item.type===2)&&item.color&&(item.type!==2||item.filled),'El objeto no tiene un relleno editable.')
+        ensure((item.type===1||item.type===2)&&item.color&&item.filled,'El objeto no tiene un relleno editable.')
         const [r,g,b]=rgb(action.color)
         ensure(e.FPDFPageObj_SetFillColor(obj,r,g,b,item.alpha??255),'No se pudo cambiar el relleno.')
         break
       }
       case 'stroke': {
-        ensure(item.type===2&&item.stroked&&item.stroke,'El trazado no tiene contorno editable.')
+        ensure((item.type===1||item.type===2)&&item.stroked&&item.stroke,'El trazado no tiene contorno editable.')
         ensure(Number.isFinite(action.width)&&action.width>=0&&action.width<=100,'Grosor de contorno no válido.')
         const [r,g,b]=rgb(action.color)
         ensure(e.FPDFPageObj_SetStrokeColor(obj,r,g,b,item.strokeAlpha??255)&&e.FPDFPageObj_SetStrokeWidth(obj,action.width),'No se pudo cambiar el contorno.')
@@ -139,8 +152,45 @@ export function editObject(e:Engine,bytes:Uint8Array,pageIndex:number,action:Edi
       if(original.embedded) ensure(item.embedded&&item.font===original.font,'No se pudo verificar la conservación de la fuente incrustada. No se aplicó la edición.')
     }
     if(action.kind==='fill') ensure(item.color===action.color.toLowerCase(),'No se pudo verificar el relleno.')
+    if(action.kind==='fontSize') ensure(item.size&&item.matrix&&Math.abs(item.size*Math.hypot(item.matrix[2],item.matrix[3])-action.size)<0.1,'No se pudo verificar el tamaño del texto.')
     if(action.kind==='stroke') ensure(item.stroke===action.color.toLowerCase()&&Math.abs((item.strokeWidth??-1)-action.width)<0.01,'No se pudo verificar el contorno.')
     if(action.kind==='image') ensure(item.pixels?.[0]===action.width&&item.pixels?.[1]===action.height,'No se pudo verificar la imagen guardada.')
   }
   return output
+}
+
+
+export type TextDraftPreview={bytes:Uint8Array;fontData?:Uint8Array}
+
+// This output exists only to render the background of the inline text control.
+// It is never committed to history or offered as a downloadable PDF.
+export function prepareTextDraft(e:Engine,bytes:Uint8Array,pageIndex:number,index:number):TextDraftPreview {
+  return withDocumentPage(e,bytes,pageIndex,(doc,page)=>{
+    const info=inspectLoadedPage(e,doc,page)
+    ensure(!info.protected&&!info.imageOnly,'Esta página no admite edición.')
+    const item=info.objects.find(o=>o.index===index)
+    ensure(item?.type===1&&item.text,'Selecciona un objeto de texto.')
+    const obj=e.FPDFPage_GetObject(page,index)
+    const font=e.FPDFTextObj_GetFont(obj)
+    let fontData:Uint8Array|undefined
+    if(font) {
+      try {
+        fontData=withMemory(e,4,p=>{
+          e.pdfium.setValue(p,0,'i32')
+          if(!e.FPDFFont_GetFontData(font,0,0,p))return undefined
+          const length=e.pdfium.getValue(p,'i32')>>>0
+          if(!length||length>16*1024*1024)return undefined
+          return withMemory(e,length,q=>{
+            if(!e.FPDFFont_GetFontData(font,q,length,p))return undefined
+            if((e.pdfium.getValue(p,'i32')>>>0)!==length)return undefined
+            return readBytes(e,q,length)
+          })
+        })
+      }catch { /* A PDF font program is not always a browser-loadable font. */ }
+    }
+    ensure(e.FPDFPage_RemoveObject(page,obj),'No se pudo preparar la vista del texto.')
+    e.FPDFPageObj_Destroy(obj)
+    ensure(e.FPDFPage_GenerateContent(page),'No se pudo preparar la vista temporal.')
+    return {bytes:saveDocument(e,doc),fontData}
+  })
 }

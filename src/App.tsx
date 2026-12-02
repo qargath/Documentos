@@ -89,7 +89,7 @@ export default function App() {
   const numbering = tool === 'numerar'
   const editing = tool === 'editar'
   const inspection = useEditInspection(state.files, state.pages, editing && !notesOpen, commitObjectEdit)
-  const editBusy = inspection.mutating || (editing && state.phase !== 'idle')
+  const editBusy = inspection.drafting || inspection.mutating || (editing && state.phase !== 'idle')
   const editBusyRef = useRef(false)
   editBusyRef.current = editBusy
   const numberFromPage = Math.min(Math.max(1, numberFrom), Math.max(state.pages.length, 1))
@@ -872,7 +872,7 @@ export default function App() {
           state.phase === 'loading'
             ? 'Abriendo…'
             : editing
-              ? inspection.mutating ? 'Aplicando edición en caché…' : inspection.loading ? 'Inspeccionando página…' : fresh ? 'La copia editada está lista para descargar.' : state.pages.length ? 'Selecciona un objeto y edita sus propiedades.' : 'Abre un PDF digital.'
+              ? inspection.mutating ? 'Aplicando edición en caché…' : inspection.drafting ? 'Enter confirma · Escape cancela' : inspection.loading ? 'Inspeccionando página…' : fresh ? 'La copia editada está lista para descargar.' : state.pages.length ? 'Selecciona un objeto y edita sus propiedades.' : 'Abre un PDF digital.'
               : merging
               ? joinStatus
               : splitting

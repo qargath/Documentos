@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type PointerEvent } from 'react'
-import { viewportDelta } from '../pdf/edit-geometry'
+import { useEffect, useRef, useState, type PointerEvent, type MouseEvent } from 'react'
+import { InlineTextEditor } from './InlineTextEditor'
+import { caretFromGlyphs, viewportDelta } from '../pdf/edit-geometry'
 import type { VisualObject, EditInspectionModel } from '../hooks/useEditInspection'
 import { actionIcons, Icon } from './icons'
 
@@ -14,6 +15,9 @@ export function EditStage({ model, pageCount, busy }: { model: EditInspectionMod
   const drag = useRef<{index:number;x:number;y:number;pid:number}|null>(null)
   const [offset,setOffset]=useState<{index:number;x:number;y:number}|null>(null)
   const [available, setAvailable] = useState(600)
+  const [draft,setDraft]=useState<{url:string;object:VisualObject;caret:number}|null>(null)
+  const activeDraft=draft&&draft.url===preview?.url?draft:null
+  useEffect(()=>{ if(draft&&draft.url!==preview?.url) {setDraft(null);model.setDrafting(false)} },[draft,preview?.url,model.setDrafting])
   useEffect(() => {
     const element = scroll.current
     if (!element) return
@@ -25,9 +29,21 @@ export function EditStage({ model, pageCount, busy }: { model: EditInspectionMod
     return () => observer.disconnect()
   }, [])
   const width = preview ? Math.min(available, preview.width * 96 / 72) * zoom / 100 : 0
-  const objects = preview && !preview.imageOnly ? [...preview.objects].sort((a,b) =>
+  const objects = preview && !preview.imageOnly && !activeDraft ? [...preview.objects].sort((a,b) =>
     b.rect[2]*b.rect[3]-a.rect[2]*a.rect[3] || a.index-b.index,
   ) : []
+  function beginText(e:MouseEvent<HTMLButtonElement>,o:VisualObject) {
+    e.stopPropagation()
+    if(busy||!preview||preview.protected||preview.imageOnly||!sheet.current||o.type!==1||!o.text)return
+    if(!o.horizontal||/[\r\n]/.test(o.text))return
+    const rect=sheet.current.getBoundingClientRect()
+    const caret=caretFromGlyphs(o.text,o.visualGlyphs??[],(e.clientX-rect.left)/rect.width,(e.clientY-rect.top)/rect.height,o.rect)
+    drag.current=null;setOffset(null)
+    select(o.index)
+    setDraft({url:preview.url,object:o,caret})
+    model.setDrafting(true)
+  }
+  function finishText(){setDraft(null);model.setDrafting(false)}
   function startDrag(e: PointerEvent<HTMLButtonElement>,o:VisualObject) {
     if(busy||preview?.protected||!preview||![1,2,3].includes(o.type)||e.button!==0) return
     e.stopPropagation()
@@ -58,9 +74,9 @@ export function EditStage({ model, pageCount, busy }: { model: EditInspectionMod
           <button className={button} type="button" disabled={busy || pageIndex+1 >= pageCount} onClick={() => move(pageIndex+1)} aria-label="Página siguiente"><Icon svg={actionIcons.despues}/></button>
         </div>
         <div className="flex items-center gap-2">
-          <button className={button} type="button" disabled={zoom<=50} onClick={() => setZoom(z => Math.max(50,z-25))} aria-label="Reducir zoom">−</button>
-          <button className={button} type="button" onClick={() => setZoom(100)} title="Ajustar zoom">{zoom}%</button>
-          <button className={button} type="button" disabled={zoom>=250} onClick={() => setZoom(z => Math.min(250,z+25))} aria-label="Aumentar zoom">+</button>
+          <button className={button} type="button" disabled={busy||zoom<=50} onClick={() => setZoom(z => Math.max(50,z-25))} aria-label="Reducir zoom">−</button>
+          <button className={button} type="button" disabled={busy} onClick={() => setZoom(100)} title="Ajustar zoom">{zoom}%</button>
+          <button className={button} type="button" disabled={busy||zoom>=250} onClick={() => setZoom(z => Math.min(250,z+25))} aria-label="Aumentar zoom">+</button>
         </div>
       </div>
       <div ref={scroll} className="min-h-0 flex-1 overflow-auto" onClick={() => select(null)}>
@@ -73,8 +89,9 @@ export function EditStage({ model, pageCount, busy }: { model: EditInspectionMod
                 type="button"
                 aria-label={(types[o.type] ?? 'Objeto')+' '+(o.index+1)}
                 aria-pressed={selectedIndex===o.index}
-                title={(types[o.type] ?? 'Objeto')+(o.text ? ': '+o.text.slice(0,80) : '')}
+                title={o.type===1&&o.text&&o.horizontal&&!/[\r\n]/.test(o.text)?'Doble clic para editar texto':(types[o.type] ?? 'Objeto')+(o.text ? ': '+o.text.slice(0,80) : '')}
                 onClick={event => { event.stopPropagation(); select(o.index) }}
+                onDoubleClick={e=>beginText(e,o)}
                 onPointerDown={e=>startDrag(e,o)}
                 onPointerMove={moveDrag}
                 onPointerUp={endDrag}
@@ -83,6 +100,7 @@ export function EditStage({ model, pageCount, busy }: { model: EditInspectionMod
                 style={{ left:o.rect[0]*100+'%',top:o.rect[1]*100+'%',width:Math.max(.2,o.rect[2]*100)+'%',height:Math.max(.2,o.rect[3]*100)+'%',touchAction:'none',cursor:!busy&&!preview.protected&&[1,2,3].includes(o.type)?'move':'default',transform:offset?.index===o.index?'translate('+offset.x+'px,'+offset.y+'px)':undefined }}
               />
             ))}
+            {activeDraft&&<InlineTextEditor key={activeDraft.url+'-'+activeDraft.object.index} object={activeDraft.object} caret={activeDraft.caret} pageWidth={width} pageHeight={width*preview.height/preview.width} viewportWidth={preview.width} model={model} onFinish={finishText} />}
           </div>
         ) : (
           <p className="mt-16 text-center text-sm text-muted" role="status">{loading ? 'Inspeccionando la página…' : error ?? 'No hay una página disponible.'}</p>
@@ -99,7 +117,26 @@ export function EditDesk({ model, busy }: { model: EditInspectionModel; busy: bo
       {model.editError && <p role="alert" className="rounded-lg border border-note-line bg-note-bg p-3 text-sm text-note">{model.editError}</p>}
       {preview?.protected && <p className="text-sm text-note">PDF protegido: solo inspección.</p>}
       <section>
-        <h2 className={heading}>Objetos de la página</h2>
+        <h2 className={heading}>Propiedades</h2>
+        {selected && !preview?.imageOnly ? (
+          <div className="mt-2 space-y-3 text-sm">
+            <p className="font-medium">{types[selected.type] ?? 'Objeto'} {selected.index+1}</p>
+
+            <dl className="grid grid-cols-2 gap-2">
+              {[
+                ['X',selected.bounds[0]], ['Y',selected.bounds[1]],
+                ['Ancho',selected.bounds[2]-selected.bounds[0]], ['Alto',selected.bounds[3]-selected.bounds[1]],
+              ].map(([label,value]) => <div key={label}><dt className="text-xs text-muted">{label}</dt><dd>{Number(value).toFixed(2)} pt</dd></div>)}
+              {selected.font && <div className="col-span-2"><dt className="text-xs text-muted">Fuente</dt><dd className="break-all">{selected.font}</dd></div>}
+
+              {selected.color && <div><dt className="text-xs text-muted">Relleno</dt><dd className="flex items-center gap-2"><span className="inline-block h-4 w-4 rounded border border-line" style={{background:selected.color}}/>{selected.color}</dd></div>}
+            </dl>
+            <ObjectControls key={preview?.url+'-'+selected.index} object={selected} model={model} disabled={busy||!!preview?.protected} />
+          </div>
+        ) : <p className="mt-2 text-sm text-muted">Selecciona un elemento en el lienzo o en la lista.</p>}
+      </section>
+      <details className="border-t border-line pt-3">
+        <summary className={heading+' cursor-pointer'}>Objetos de la página</summary>
         {!preview ? <p className="mt-2 text-sm text-muted">{error ?? 'Abre un PDF digital para inspeccionar sus elementos.'}</p> : (
           <>
             <p className="mt-2 text-sm text-muted">{preview.objects.length} de {preview.total} objetos con límites disponibles.</p>
@@ -122,26 +159,7 @@ export function EditDesk({ model, busy }: { model: EditInspectionModel; busy: bo
             )}
           </>
         )}
-      </section>
-      <section className="border-t border-line pt-4">
-        <h2 className={heading}>Propiedades</h2>
-        {selected && !preview?.imageOnly ? (
-          <div className="mt-2 space-y-3 text-sm">
-            <p className="font-medium">{types[selected.type] ?? 'Objeto'} {selected.index+1}</p>
-            {selected.text !== undefined && <div><p className="text-xs text-muted">Contenido</p><p className="mt-1 whitespace-pre-wrap break-words rounded-lg border border-line bg-well p-2 select-text">{selected.text || '(sin texto Unicode disponible)'}</p></div>}
-            <dl className="grid grid-cols-2 gap-2">
-              {[
-                ['X',selected.bounds[0]], ['Y',selected.bounds[1]],
-                ['Ancho',selected.bounds[2]-selected.bounds[0]], ['Alto',selected.bounds[3]-selected.bounds[1]],
-              ].map(([label,value]) => <div key={label}><dt className="text-xs text-muted">{label}</dt><dd>{Number(value).toFixed(2)} pt</dd></div>)}
-              {selected.font && <div className="col-span-2"><dt className="text-xs text-muted">Fuente</dt><dd className="break-all">{selected.font}</dd></div>}
-              {selected.size !== undefined && <div><dt className="text-xs text-muted">Tamaño</dt><dd>{selected.size.toFixed(2)} pt</dd></div>}
-              {selected.color && <div><dt className="text-xs text-muted">Relleno</dt><dd className="flex items-center gap-2"><span className="inline-block h-4 w-4 rounded border border-line" style={{background:selected.color}}/>{selected.color}</dd></div>}
-            </dl>
-            <ObjectControls key={preview?.url+'-'+selected.index} object={selected} model={model} disabled={busy||!!preview?.protected} />
-          </div>
-        ) : <p className="mt-2 text-sm text-muted">Selecciona un elemento en el lienzo o en la lista.</p>}
-      </section>
+      </details>
       <p className="border-t border-line pt-3 text-xs text-muted">Trabajamos en caché. Prepara y descarga una copia nueva; el original no cambia.</p>
     </div>
   )
@@ -150,7 +168,8 @@ export function EditDesk({ model, busy }: { model: EditInspectionModel; busy: bo
 
 const inputClass='w-full rounded-lg border border-line bg-well px-2 py-1.5 text-sm text-ink'
 function ObjectControls({object,model,disabled}:{object:VisualObject;model:EditInspectionModel;disabled:boolean}) {
-  const [text,setText]=useState(object.text??'')
+  const effectiveSize=object.size===undefined?undefined:object.size*(object.matrix?Math.hypot(object.matrix[2],object.matrix[3]):1)
+  const [fontSize,setFontSize]=useState(String(effectiveSize??12))
   const [fill,setFill]=useState(object.color??'#000000')
   const [stroke,setStroke]=useState(object.stroke??'#000000')
   const [strokeWidth,setStrokeWidth]=useState(String(object.strokeWidth??1))
@@ -184,17 +203,17 @@ function ObjectControls({object,model,disabled}:{object:VisualObject;model:EditI
     finally{bitmap?.close();setDecoding(false)}
   }
   return <div className="space-y-3 border-t border-line pt-3">
-    {object.type===1&&object.text&&<section className="space-y-2">
-      <h3 className={heading}>Editar texto</h3>
-      <textarea className={inputClass} aria-label="Nuevo texto" rows={3} value={text} disabled={locked} onChange={e=>setText(e.target.value)}/>
-      {object.embedded&&<p className="text-xs text-muted">Fuente incrustada. Se buscan los caracteres en el mismo recurso tipográfico de todo el PDF; si no se pueden verificar, la edición se rechaza.</p>}
-      <button type="button" className={button} disabled={locked||!text.trim()||text===object.text} onClick={()=>void model.apply({kind:'text',index:object.index,text},'Modificar texto')}>Aplicar texto</button>
+    {object.type===1&&<section className="space-y-2">
+      <h3 className={heading}>Tipografía</h3>
+      <p className="text-xs text-muted">{object.embedded?'Fuente original incrustada':'Fuente original'}</p>
+      {effectiveSize!==undefined&&<label className="block text-xs text-muted">Tamaño (pt)<div className="mt-1 flex gap-2"><input className={inputClass} type="number" min="1" max="500" step=".1" value={fontSize} disabled={locked} onChange={e=>setFontSize(e.target.value)}/><button type="button" className={button} disabled={locked||!Number.isFinite(Number(fontSize))||Number(fontSize)<1||Number(fontSize)>500||Number(fontSize)===effectiveSize} onClick={()=>void model.apply({kind:'fontSize',index:object.index,size:Number(fontSize)},'Cambiar tamaño de texto')}>Aplicar</button></div></label>}
+      <p className="text-xs text-muted">{object.text&&object.horizontal&&!/[\r\n]/.test(object.text)?'Doble clic sobre el texto para escribir directamente en la página.':'Este objeto no admite todavía escritura directa (texto girado, compuesto o sin Unicode).'}</p>
     </section>}
-    {(object.type===1||(object.type===2&&object.filled))&&object.color&&<section>
+    {(object.type===1||object.type===2)&&object.filled&&object.color&&<section>
       <h3 className={heading}>Relleno</h3>
       <div className="mt-2 flex items-center gap-2"><input type="color" aria-label="Color de relleno" value={fill} disabled={locked} onChange={e=>setFill(e.target.value)}/><button className={button} type="button" disabled={locked||fill===object.color} onClick={()=>void model.apply({kind:'fill',index:object.index,color:fill},'Cambiar relleno')}>Aplicar</button></div>
     </section>}
-    {object.type===2&&object.stroked&&object.stroke&&<section className="space-y-2">
+    {(object.type===1||object.type===2)&&object.stroked&&object.stroke&&<section className="space-y-2">
       <h3 className={heading}>Contorno</h3>
       <div className="flex items-center gap-2"><input type="color" aria-label="Color de contorno" value={stroke} disabled={locked} onChange={e=>setStroke(e.target.value)}/><label className="flex-1 text-xs text-muted">Grosor (pt)<input className={inputClass} type="number" min="0" step=".1" value={strokeWidth} disabled={locked} onChange={e=>setStrokeWidth(e.target.value)}/></label></div>
       <button type="button" className={button} disabled={locked||!strokeWidth.trim()||Number(strokeWidth)<0||!Number.isFinite(Number(strokeWidth))} onClick={()=>void model.apply({kind:'stroke',index:object.index,color:stroke,width:Number(strokeWidth)},'Cambiar contorno')}>Aplicar contorno</button>

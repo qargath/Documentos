@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
-import { viewportRectangle, inverseLinear, viewportDelta } from '../src/pdf/edit-geometry.ts'
+import { viewportRectangle, inverseLinear, viewportDelta, caretFromGlyphs } from '../src/pdf/edit-geometry.ts'
 import { missingFontCharacters } from '../src/pdf/edit-fonts.ts'
 import { createInspectionEngine, inspectPage, withDocumentPage } from '../src/pdf/edit-inspection.ts'
-import { editObject } from '../src/pdf/edit-object.ts'
+import { editObject, prepareTextDraft } from '../src/pdf/edit-object.ts'
 
 // Regression: the editor must not depend on removed PDF.js viewport methods.
 assert.deepEqual(viewportRectangle([10,20,30,40],[1,0,0,-1,0,100],100,100),[.1,.6,.2,.2])
@@ -96,3 +96,22 @@ withDocumentPage(engine,fontBytes,0,(nativeDoc,page)=>{
 })
 assert.deepEqual(fontBytes,fontOriginal)
 console.log('cobertura del recurso tipográfico ok')
+
+const draftSource=bytes.slice()
+const draft=prepareTextDraft(engine,bytes,0,text.index)
+assert.equal(inspectPage(engine,draft.bytes,0).objects.some(o=>o.type===1),false)
+assert.equal(inspectPage(engine,draft.bytes,0).objects.some(o=>o.type===2),true)
+assert.deepEqual(bytes,draftSource)
+assert.ok(text.glyphs?.length)
+const sized=editObject(engine,bytes,0,{kind:'fontSize',index:text.index,size:24})
+const resized=inspectPage(engine,sized,0).objects.find(o=>o.type===1)
+assert.ok(resized?.size&&resized.matrix)
+assert.ok(Math.abs(resized.size*Math.hypot(resized.matrix[2],resized.matrix[3])-24)<0.1)
+assert.equal(resized.text,text.text)
+assert.deepEqual(bytes,original)
+const glyphs=[{char:'A',rect:[0,.1,.1,.1] as [number,number,number,number]},{char:'B',rect:[.1,.1,.1,.1] as [number,number,number,number]},{char:'C',rect:[.2,.1,.1,.1] as [number,number,number,number]}]
+assert.equal(caretFromGlyphs('ABC',glyphs,.02,.15,[0,.1,.3,.1]),0)
+assert.equal(caretFromGlyphs('ABC',glyphs,.16,.15,[0,.1,.3,.1]),2)
+assert.equal(caretFromGlyphs('ABC',glyphs,.29,.15,[0,.1,.3,.1]),3)
+assert.equal(caretFromGlyphs('A😀B',[],.66,.1,[0,0,1,1]),3)
+console.log('edición en lienzo, cursor y tamaño tipográfico ok')

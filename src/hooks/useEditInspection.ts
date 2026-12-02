@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import type { DocFile, DocPage } from '../document'
-import type { EditAction } from '../pdf/edit-object'
+import type { EditAction, TextDraftPreview } from '../pdf/edit-object'
 import type { Inspection, PdfObject } from '../pdf/edit-inspection'
 import { loadPdf } from '../pdf/thumbs'
-import { viewportRectangle, inverseLinear, type InverseLinear } from '../pdf/edit-geometry'
+import { viewportRectangle, viewportPoint, inverseLinear, type InverseLinear } from '../pdf/edit-geometry'
 
-export type VisualObject = PdfObject & { rect: [number, number, number, number] }
+export type VisualObject = PdfObject & { rect: [number, number, number, number]; visualGlyphs?: {char:string;rect:[number,number,number,number]}[]; baseline?: [number,number]; horizontal?: boolean; fontPixels?: number }
 type Preview = {
   url: string
   width: number
@@ -26,6 +26,7 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null)
   const [zoom, setZoom] = useState(100)
   const [mutating, setMutating] = useState(false)
+  const [drafting,setDrafting]=useState(false)
   const [editError, setEditError] = useState<string | null>(null)
   const mutationLock = useRef(false)
   const context = useRef({files, pages, active, onCommit})
@@ -48,7 +49,7 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
   }, [active])
 
   useEffect(() => {
-    setResult(null); setFailure(null); setSelectedIndex(null); setEditError(null)
+    setResult(null); setFailure(null); setSelectedIndex(null); setEditError(null); setDrafting(false)
     if (!active || !file || currentId === undefined || sourceIndex === undefined) return
     let stopped = false
     let objectUrl: string | null = null
@@ -104,9 +105,18 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
         const [data, rendered] = await Promise.all([inspection, render()])
         if (stopped) return
         const { base, blob } = rendered
-        const objects = data.objects.map(o => ({
-          ...o, rect: viewportRectangle(o.bounds,base.transform,base.width,base.height),
-        }))
+        const objects: VisualObject[] = data.objects.map(o => {
+          const rect=viewportRectangle(o.bounds,base.transform,base.width,base.height)
+          const visualGlyphs=o.glyphs?.map(g=>({char:g.char,rect:viewportRectangle(g.bounds,base.transform,base.width,base.height)}))
+          const first=o.glyphs?.[0]?.origin
+          const matrix=o.matrix
+          const baseline=first?viewportPoint(first[0],first[1],base.transform,base.width,base.height):matrix?viewportPoint(matrix[4],matrix[5],base.transform,base.width,base.height):undefined
+          const [a,b,c,d]=base.transform
+          const direction=matrix?[a*matrix[0]+c*matrix[1],b*matrix[0]+d*matrix[1]]:undefined
+          const horizontal=!!direction&&direction[0]>0&&Math.abs(direction[1])<Math.abs(direction[0])*.02
+          const fontPixels=matrix&&o.size?o.size*Math.hypot(a*matrix[2]+c*matrix[3],b*matrix[2]+d*matrix[3]):undefined
+          return {...o,rect,visualGlyphs,baseline,horizontal,fontPixels}
+        })
         objectUrl = URL.createObjectURL(blob)
         setResult({ file: targetFile, pageId: targetId, data: {
           url: objectUrl, width: base.width, height: base.height, objects, total: data.total, imageOnly: data.imageOnly, protected: data.protected,
@@ -133,21 +143,21 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
   useEffect(() => {
     if (!active) return
     const key = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setSelectedIndex(null)
+      if (event.key === 'Escape' && !(event.target instanceof HTMLInputElement)) setSelectedIndex(null)
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   }, [active])
 
   function move(index: number) {
-    if (mutationLock.current) return
+    if (mutationLock.current || drafting) return
     const next = pages[index]
     if (next) { setPageId(next.id); setSelectedIndex(null) }
   }
 
-  async function apply(action: EditAction, label: string) {
-    if (activePage.current !== currentId || context.current.files !== files || context.current.pages !== pages || !context.current.active || mutationLock.current || !active || !file || !preview || preview.protected || preview.imageOnly || sourceIndex===undefined) return
-    if (!preview.objects.some(o=>o.index===action.index && [1,2,3].includes(o.type))) return
+  async function apply(action: EditAction, label: string):Promise<boolean> {
+    if (activePage.current !== currentId || context.current.files !== files || context.current.pages !== pages || !context.current.active || mutationLock.current || !active || !file || !preview || preview.protected || preview.imageOnly || sourceIndex===undefined) return false
+    if (!preview.objects.some(o=>o.index===action.index && [1,2,3].includes(o.type))) return false
     mutationLock.current=true
     setMutating(true);setEditError(null)
     let w: Worker | null=null
@@ -165,7 +175,8 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
       const now=context.current
       if(activePage.current!==currentId||!now.active||!now.files.includes(file)||now.pages!==pages) throw new Error('El documento cambió durante la edición. No se aplicó la copia.')
       now.onCommit(file,result,label)
-    } catch(error) {setEditError(error instanceof Error?error.message:String(error))}
+      return true
+    } catch(error) {setEditError(error instanceof Error?error.message:String(error)); return false}
     finally {
       if(w) (w as Worker).terminate()
       mutationLock.current=false
@@ -173,11 +184,45 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
     }
   }
 
+  async function draftBackground(index:number,signal:AbortSignal):Promise<{blob:Blob;fontData?:Uint8Array}> {
+    if(!file||sourceIndex===undefined||!preview)throw new Error('La página ya no está disponible.')
+    const w=new Worker(new URL('../pdf/edit-inspection.worker.ts',import.meta.url),{type:'module'})
+    let task:ReturnType<typeof loadPdf>|undefined
+    const abort=()=>{w.terminate();if(task)void task.destroy().catch(()=>{})}
+    signal.addEventListener('abort',abort,{once:true})
+    try {
+      const draft=await new Promise<TextDraftPreview>((resolve,reject)=>{
+        if(signal.aborted){reject(new Error('Edición cancelada.'));return}
+        signal.addEventListener('abort',()=>reject(new Error('Edición cancelada.')),{once:true})
+        w.onmessage=(event:MessageEvent<{draft?:TextDraftPreview;error?:string}>)=>event.data.draft?resolve(event.data.draft):reject(new Error(event.data.error??'No se pudo preparar la vista.'))
+        w.onerror=event=>reject(new Error(event.message||'No se pudo preparar la vista.'))
+        w.onmessageerror=()=>reject(new Error('Respuesta inválida.'))
+        w.postMessage({id:1,bytes:file.bytes,pageIndex:sourceIndex,draftIndex:index})
+      })
+      if(signal.aborted)throw new Error('Edición cancelada.')
+      task=loadPdf(draft.bytes)
+      const pdf=await task.promise,sheet=await pdf.getPage(sourceIndex+1)
+      const base=sheet.getViewport({scale:1})
+      const viewport=sheet.getViewport({scale:Math.min(2,1800/Math.max(base.width,base.height))})
+      const canvas=document.createElement('canvas')
+      canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height)
+      await sheet.render({canvas,viewport}).promise
+      const blob=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,'image/png'))
+      canvas.width=0;canvas.height=0
+      if(!blob||signal.aborted)throw new Error('No se pudo preparar la vista temporal.')
+      return {blob,fontData:draft.fontData}
+    } finally {
+      signal.removeEventListener('abort',abort)
+      w.terminate()
+      if(task)void task.destroy().catch(()=>{})
+    }
+  }
+
   return {
-    preview, error, editError, mutating, apply, pageIndex, move, zoom, setZoom,
+    preview, error, editError, mutating, drafting, setDrafting, draftBackground, apply, pageIndex, move, zoom, setZoom,
     loading: !!(active && file && !preview && !error),
     selectedIndex,
-    select: (index: number | null) => { if (!mutationLock.current) setSelectedIndex(index) },
+    select: (index: number | null) => { if (!mutationLock.current && !drafting) setSelectedIndex(index) },
     selected: preview?.objects.find(o => o.index === selectedIndex) ?? null,
   }
 }

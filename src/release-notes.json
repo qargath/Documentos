@@ -1,5 +1,17 @@
 [
   {
+    "version": "0.2.3",
+    "date": "2026-12-02",
+    "title": "Edición directa en la página",
+    "added": [
+      "Doble clic en un texto horizontal de una línea para editarlo en el lienzo con el cursor colocado según la geometría de sus caracteres.",
+      "Control de tamaño tipográfico y contorno de texto existente."
+    ],
+    "changed": [
+      "El panel derecho muestra propiedades; se retira el editor de texto externo. Enter confirma y Escape cancela."
+    ]
+  },
+  {
     "version": "0.2.2",
     "date": "2026-12-02",
     "title": "Coordenadas y fuentes del editor",

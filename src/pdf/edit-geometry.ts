@@ -34,3 +34,31 @@ export function viewportDelta(dx:number,dy:number,inverse:InverseLinear,displayW
   const x=dx*viewportWidth/displayWidth, y=dy*viewportHeight/displayHeight
   return [a*x+c*y,b*x+d*y]
 }
+
+
+// Offsets are UTF-16, as required by HTMLInputElement.setSelectionRange.
+export function caretFromGlyphs(text:string,glyphs:{char:string;rect:Rectangle}[],x:number,y:number,objectRect:Rectangle):number {
+  // Synthetic characters, ligatures and ambiguous maps must not corrupt offsets.
+  if(glyphs.length&&glyphs.map(g=>g.char).join('')===text) {
+    let offset=0,best=0,distance=Infinity
+    for(const glyph of glyphs) {
+      const [l,t,w,h]=glyph.rect
+      const vertical=y<t?t-y:y>t+h?y-t-h:0
+      const edges:[[number,number],[number,number]]=[[l,offset],[l+w,offset+glyph.char.length]]
+      for(const [edge,index] of edges) {
+        const d=Math.abs(x-edge)+vertical*4
+        if(d<distance){distance=d;best=index}
+      }
+      offset+=glyph.char.length
+    }
+    return best
+  }
+  const fraction=Math.max(0,Math.min(1,(x-objectRect[0])/Math.max(objectRect[2],1e-8)))
+  const chars=Array.from(text),count=Math.round(fraction*chars.length)
+  return chars.slice(0,count).join('').length
+}
+
+export function viewportPoint(x:number,y:number,matrix:readonly number[],width:number,height:number):[number,number] {
+  const [a,b,c,d,e,f]=checkedMatrix(matrix)
+  return [(a*x+c*y+e)/width,(b*x+d*y+f)/height]
+}

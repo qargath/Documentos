@@ -17,6 +17,9 @@ export type PdfObject = {
   filled?: boolean
   stroked?: boolean
   pixels?: [number, number]
+  matrix?: [number,number,number,number,number,number]
+  glyphs?: {char:string; bounds:PdfBounds; origin:[number,number]}[]
+  renderMode?: number
 }
 export type Inspection = {
   objects: PdfObject[]
@@ -85,6 +88,28 @@ export function inspectLoadedPage(engine: Engine, doc: number, page: number): In
       const obj=readObject(engine,handle,index,type,textPage)
       if(obj) objects.push(obj)
     }
+    // Gather the true character geometry once, associating it by native object handle.
+    if (textPage) {
+      const byHandle=new Map<number,PdfObject>()
+      for(const item of objects) if(item.type===1&&item.text) {
+        const handle=engine.FPDFPage_GetObject(page,item.index)
+        if(handle) {item.glyphs=[];byHandle.set(handle,item)}
+      }
+      if(byHandle.size) withMemory(engine,48,p=>{
+        const count=engine.FPDFText_CountChars(textPage),m=engine.pdfium
+        for(let i=0;i<count;i++) {
+          const item=byHandle.get(engine.FPDFText_GetTextObject(textPage,i))
+          if(!item||!item.glyphs)continue
+          const code=engine.FPDFText_GetUnicode(textPage,i)
+          if(!Number.isInteger(code)||code<=0||code>0x10ffff)continue
+          if(!engine.FPDFText_GetCharBox(textPage,i,p,p+8,p+16,p+24) ||
+             !engine.FPDFText_GetCharOrigin(textPage,i,p+32,p+40))continue
+          const bounds:PdfBounds=[m.getValue(p,'double'),m.getValue(p+16,'double'),m.getValue(p+8,'double'),m.getValue(p+24,'double')]
+          const origin:[number,number]=[m.getValue(p+32,'double'),m.getValue(p+40,'double')]
+          if([...bounds,...origin].every(Number.isFinite))item.glyphs.push({char:String.fromCodePoint(code),bounds,origin})
+        }
+      })
+    }
     return {objects,total,imageOnly,protected:engine.FPDF_GetSecurityHandlerRevision(doc)>=0}
   } finally { if(textPage) engine.FPDFText_ClosePage(textPage) }
 }
@@ -125,13 +150,16 @@ function readObject(engine: Engine, handle: number, index: number, type: number,
         }
       }
       if (engine.FPDFTextObj_GetFontSize(handle, p)) item.size = m.getValue(p, 'float')
+      item.renderMode=engine.FPDFTextObj_GetTextRenderMode(handle)
+      item.matrix=withMemory(engine,24,q=>engine.FPDFPageObj_GetMatrix(handle,q)?[0,4,8,12,16,20].map(n=>m.getValue(q+n,'float')) as PdfObject['matrix']:undefined)
     }
     if ((type === 1 || type === 2) && engine.FPDFPageObj_GetFillColor(handle, p, p + 4, p + 8, p + 12)) {
       item.color = '#' + [0, 4, 8].map(n => (m.getValue(p+n, 'i32') & 255).toString(16).padStart(2, '0')).join('')
       item.alpha = m.getValue(p+12, 'i32') & 255
     }
-    if (type === 2) {
-      if (engine.FPDFPath_GetDrawMode(handle,p,p+4)) {
+    if (type === 1 || type === 2) {
+      if (type===1) { item.filled=[0,2,4,6].includes(item.renderMode??-1); item.stroked=[1,2,5,6].includes(item.renderMode??-1) }
+      if (type===2 && engine.FPDFPath_GetDrawMode(handle,p,p+4)) {
         item.filled = m.getValue(p,'i32') !== 0
         item.stroked = m.getValue(p+4,'i32') !== 0
       }
