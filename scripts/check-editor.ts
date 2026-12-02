@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import fontkit from '@pdf-lib/fontkit'
 import { readFontPermission, permitsFontEditing, analyzeFont } from '../src/pdf/font-engine.ts'
 import { readFileSync } from 'node:fs'
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
@@ -153,6 +154,7 @@ assert.deepEqual(withImage,imageBefore)
 console.log('modificadores de arrastre y duplicación nativa ok')
 
 
+assert.equal(typeof fontkit.create,'function')
 // Synthetic SFNT directory tests licensing without distributing any font program.
 function sfnt(flags:number,version=4):Uint8Array {
   const bytes=new Uint8Array(38),view=new DataView(bytes.buffer)

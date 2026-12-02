@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent, type MouseEvent } from 'react'
-import { fontPermissionLabel, permitsFontEditing } from '../pdf/font-engine'
+import { fontPermissionLabel, permitsFontEditing } from '../pdf/font-policy'
 import { InlineTextEditor } from './InlineTextEditor'
 import { caretFromGlyphs, viewportDelta, dragMotion, type DragMotion } from '../pdf/edit-geometry'
 import type { VisualObject, EditInspectionModel } from '../hooks/useEditInspection'
