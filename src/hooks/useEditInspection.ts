@@ -34,6 +34,8 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
   const current = pages.find(p => p.id === pageId) ?? pages[0]
   const file = files.find(f => f.id === current?.fileId)
   const currentId = current?.id
+  const activePage = useRef(currentId)
+  activePage.current = currentId
   const sourceIndex = current?.sourceIndex
   const pageIndex = current ? pages.findIndex(p => p.id === current.id) : 0
   const preview = active && result && result.file === file && result.pageId === currentId ? result.data : null
@@ -148,7 +150,7 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
   }
 
   async function apply(action: EditAction, label: string) {
-    if (context.current.files !== files || context.current.pages !== pages || !context.current.active || mutationLock.current || !active || !file || !preview || preview.protected || preview.imageOnly || sourceIndex===undefined) return
+    if (activePage.current !== currentId || context.current.files !== files || context.current.pages !== pages || !context.current.active || mutationLock.current || !active || !file || !preview || preview.protected || preview.imageOnly || sourceIndex===undefined) return
     if (!preview.objects.some(o=>o.index===action.index && [1,2,3].includes(o.type))) return
     mutationLock.current=true
     setMutating(true);setEditError(null)
@@ -165,7 +167,7 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
         w.postMessage({id:1,bytes:file.bytes,pageIndex:sourceIndex,action})
       })
       const now=context.current
-      if(!now.active||!now.files.includes(file)||now.pages!==pages) throw new Error('El documento cambió durante la edición. No se aplicó la copia.')
+      if(activePage.current!==currentId||!now.active||!now.files.includes(file)||now.pages!==pages) throw new Error('El documento cambió durante la edición. No se aplicó la copia.')
       now.onCommit(file,result,label)
     } catch(error) {setEditError(error instanceof Error?error.message:String(error))}
     finally {

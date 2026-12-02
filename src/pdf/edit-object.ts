@@ -127,6 +127,10 @@ export function editObject(e:Engine,bytes:Uint8Array,pageIndex:number,action:Edi
   if(action.kind!=='delete') {
     const item=after.objects.find(o=>o.index===action.index)
     ensure(item&&item.type===original.type,'No se pudo verificar el objeto guardado.')
+    if(action.kind==='transform' && action.sx===1 && action.sy===1 && action.angle===0) {
+      const expected=original.bounds.map((v,i)=>v+(i%2===0?action.dx:action.dy))
+      ensure(item.bounds.every((v,i)=>Math.abs(v-expected[i])<0.1),'No se pudo verificar el desplazamiento del objeto.')
+    }
     if(action.kind==='text') ensure(item.text===action.text,'El texto guardado no coincide. No se aplicó la edición.')
     if(action.kind==='fill') ensure(item.color===action.color.toLowerCase(),'No se pudo verificar el relleno.')
     if(action.kind==='stroke') ensure(item.stroke===action.color.toLowerCase()&&Math.abs((item.strokeWidth??-1)-action.width)<0.01,'No se pudo verificar el contorno.')
