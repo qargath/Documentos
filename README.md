@@ -115,6 +115,8 @@ Comprimir, Convertir y Proteger aparecen en la lista, pero aún no se pueden usa
 
 Un PDF con contraseña no se puede abrir.
 
-## Editar PDF — primera etapa
+## Editar PDF
 
-Debajo de Proteger está Editar PDF. Abre un PDF o cambia a esta función desde un documento abierto. El centro muestra la página y el panel derecho sus objetos de primer nivel: texto, trazados, imágenes y grupos. Puedes seleccionar un elemento mediante el lienzo o la lista, avanzar por las páginas e inspeccionar sus propiedades. No se modifica el PDF todavía. Las páginas compuestas solo por imágenes se identifican como posibles escaneos; no se usa OCR.
+Debajo de Proteger está Editar PDF. Selecciona texto, imágenes o trazados de la página. Puedes cambiar texto de una línea, relleno y contorno, mover (también arrastrando), escalar, rotar, eliminar y reemplazar imágenes PNG, JPEG o WebP. Los grupos y sombreados todavía no admiten edición. Las fuentes incrustadas pueden limitar caracteres nuevos. No hay OCR; las páginas de solo imágenes y los PDF protegidos no se editan.
+
+Las ediciones quedan en el documento de trabajo y en su historial, sin escribir el archivo importado. Usa Preparar PDF y Descargar para generar una copia `-editado.pdf`. Revisa siempre el resultado, especialmente si el PDF contiene composición compleja. No se rasterizan las páginas al guardar.

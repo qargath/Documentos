@@ -110,7 +110,16 @@ export function DetailsPanel(props: DetailsPanelProps) {
       {props.thumbError ? <p className="mt-2 text-sm text-muted">{props.thumbError}</p> : null}
 
       {props.tool === 'editar' ? (
-        <div className="mt-4 min-h-0 flex-1 overflow-y-auto pr-1">{props.editDesk}</div>
+        <div className="mt-4 flex min-h-0 flex-1 flex-col">
+          <section className="shrink-0">
+            <h2 className="text-[11px] font-semibold tracking-[0.12em] text-gold uppercase">Acciones</h2>
+            <div className="mt-2 flex items-center gap-1 rounded-xl border-[1.5px] border-line bg-well px-1.5 py-1">
+              <IconButton label="Deshacer (Ctrl+Z)" svg={actionIcons.deshacer} disabled={!props.canUndo} onClick={props.onUndo}/>
+              <IconButton label="Rehacer (Ctrl+Mayús+Z)" svg={actionIcons.rehacer} disabled={!props.canRedo} onClick={props.onRedo}/>
+            </div>
+          </section>
+          <div className="mt-4 min-h-0 flex-1 overflow-y-auto pr-1">{props.editDesk}</div>
+        </div>
       ) : props.tool === 'dividir' ? (
         <SplitPanel
           pageCount={props.pageCount}

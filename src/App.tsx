@@ -88,7 +88,10 @@ export default function App() {
   const extracting = tool === 'extraer'
   const numbering = tool === 'numerar'
   const editing = tool === 'editar'
-  const inspection = useEditInspection(state.files, state.pages, editing && !notesOpen)
+  const inspection = useEditInspection(state.files, state.pages, editing && !notesOpen, commitObjectEdit)
+  const editBusy = inspection.mutating || (editing && state.phase !== 'idle')
+  const editBusyRef = useRef(false)
+  editBusyRef.current = editBusy
   const numberFromPage = Math.min(Math.max(1, numberFrom), Math.max(state.pages.length, 1))
   const numberAlignNow = numberAlign
   const numberSizeNow = numberMode === 'automatico' ? NUMBER_SIZE : numberSize
@@ -108,7 +111,7 @@ export default function App() {
   )
   const numberReady = numberMode != null && state.pages.length > 0 && numberResult?.signature === numberSignature
   const extractPages = selectedInOrder(state.pages, state.selectedIds)
-  const extractSignature = extractPages.map((page) => page.id).join('|')
+  const extractSignature = docSignature(extractPages)
   const extractReady = extractSignature !== '' && extractResult?.signature === extractSignature
   const manyFiles = state.files.length > 1
   const thumbList = state.pages.map((page) => docThumbs.urls[page.fileId]?.[page.sourceIndex] ?? '')
@@ -153,7 +156,7 @@ export default function App() {
     function onKey(event: KeyboardEvent) {
       const target = event.target
       if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return
-      if (toolRef.current === 'editar' && !notesRef.current) return
+      if (toolRef.current === 'editar' && !notesRef.current && (editBusyRef.current || event.key === 'Escape')) return
       if (event.key === 'Escape') {
         if (notesRef.current) {
           setNotesOpen(false)
@@ -209,6 +212,7 @@ export default function App() {
   }
 
   async function onFiles(files: File[]) {
+    if (editBusyRef.current) return
     const pdfs = files.filter(isPdf)
     if (pdfs.length === 0) {
       dispatch({ type: 'fail', message: 'Suelta un archivo PDF.' })
@@ -254,14 +258,26 @@ export default function App() {
     applyOrder(moveGroup(pagesRef.current, ids, activeId, overId), moving)
   }
 
+  function commitObjectEdit(source: DocFile, bytes: Uint8Array, label: string) {
+    if (!filesRef.current.includes(source)) throw new Error('La fuente de trabajo ya no está disponible.')
+    const id = crypto.randomUUID()
+    const replacement: DocFile = {id, name: source.name, bytes: new Uint8Array(bytes)}
+    const files = filesRef.current.map(file => file === source ? replacement : file)
+    const pages = pagesRef.current.map(page => page.fileId === source.id ? {...page,fileId:id} : page)
+    dispatch({type:'commit',files,pages,label,selectedIds:[]})
+  }
+
   async function prepare() {
     if (filesRef.current.length === 0 || pagesRef.current.length === 0) return
     const pages = pagesRef.current
     const files = filesRef.current
     const signatureNow = docSignature(pages)
+    const editCopy = toolRef.current === 'editar'
     dispatch({ type: 'start', phase: 'building' })
     try {
-      const bytes = await mergePdfs(files, pages)
+      const file = files[0]
+      const same = editCopy && files.length === 1 && file && pages.every((p,i)=>p.fileId===file.id&&p.sourceIndex===i) && pages.length === await readPageCount(file.bytes)
+      const bytes = same ? new Uint8Array(file.bytes) : await mergePdfs(files, pages)
       dispatch({
         type: 'result',
         signature: signatureNow,
@@ -277,7 +293,7 @@ export default function App() {
   function download() {
     if (!state.result || !fresh || state.files.length === 0) return
     const base = fileTitle(state.files[0]?.name ?? 'documento')
-    saveBytes(state.result.bytes, state.files.length > 1 ? `${base}-unido.pdf` : pdfName(state.files[0]?.name ?? 'documento'))
+    saveBytes(state.result.bytes, editing ? `${base}-editado.pdf` : state.files.length > 1 ? `${base}-unido.pdf` : pdfName(state.files[0]?.name ?? 'documento'))
   }
 
   function publishSelection(ids: string[], anchorId: string | null) {
@@ -436,6 +452,7 @@ export default function App() {
   }
 
   function chooseTool(next: ToolId) {
+    if (editBusyRef.current) return
     setNotesOpen(false)
     dispatch({ type: 'clear-selection' })
     setTool(next)
@@ -472,7 +489,7 @@ export default function App() {
     if (filesRef.current.length === 0) return
     const pages = selectedInOrder(pagesRef.current, selectedRef.current)
     if (pages.length === 0) return
-    const signature = pages.map((page) => page.id).join('|')
+    const signature = docSignature(pages)
     dispatch({ type: 'start', phase: 'building' })
     try {
       const bytes = await mergePdfs(filesRef.current, pages)
@@ -684,7 +701,7 @@ export default function App() {
       >
         Saltar al contenido
       </a>
-      <Sidebar tool={tool} notesOpen={notesOpen} onTool={chooseTool} onNotes={() => setNotesOpen(true)} />
+      <Sidebar tool={tool} notesOpen={notesOpen} onTool={chooseTool} onNotes={() => { if (!editBusy) setNotesOpen(true) }} />
 
       {notesOpen ? (
         <ReleaseNotesView />
@@ -707,11 +724,11 @@ export default function App() {
         onPointerUp={onShellPointerUp}
         onPointerCancel={cancelMarquee}
         onDragOver={(event) => {
-          if (tool !== 'unir' || ![...event.dataTransfer.types].includes('Files')) return
+          if ((tool !== 'unir' && tool !== 'editar') || editBusy || ![...event.dataTransfer.types].includes('Files')) return
           event.preventDefault()
         }}
         onDrop={(event) => {
-          if (tool !== 'unir' || event.defaultPrevented) return
+          if ((tool !== 'unir' && tool !== 'editar') || editBusy || event.defaultPrevented) return
           const dropped = Array.from(event.dataTransfer.files)
           if (dropped.length === 0) return
           event.preventDefault()
@@ -747,7 +764,7 @@ export default function App() {
             }
           />
         ) : editing ? (
-          <EditStage model={inspection} pageCount={state.pages.length} />
+          <EditStage model={inspection} pageCount={state.pages.length} busy={editBusy} />
         ) : merging ? (
           <FileDeck
             files={state.files.map((file) => ({
@@ -855,7 +872,7 @@ export default function App() {
           state.phase === 'loading'
             ? 'Abriendo…'
             : editing
-              ? inspection.loading ? 'Inspeccionando página…' : 'Selecciona un objeto de la página.'
+              ? inspection.mutating ? 'Aplicando edición en caché…' : inspection.loading ? 'Inspeccionando página…' : fresh ? 'La copia editada está lista para descargar.' : state.pages.length ? 'Selecciona un objeto y edita sus propiedades.' : 'Abre un PDF digital.'
               : merging
               ? joinStatus
               : splitting
@@ -886,10 +903,10 @@ export default function App() {
         index={state.index}
         canMoveEarlier={canMoveEarlier}
         canMoveLater={canMoveLater}
-        canUndo={canUndo}
-        canRedo={canRedo}
+        canUndo={canUndo && !editBusy}
+        canRedo={canRedo && !editBusy}
         canPrepare={
-          !editing && state.phase === 'idle' &&
+          !editBusy && state.phase === 'idle' &&
           (numbering
             ? state.pages.length > 0 &&
               ((numberMode === 'automatico' && numberStep === 'config') ||
@@ -903,7 +920,7 @@ export default function App() {
                 : state.pages.length > 0)
         }
         canDownload={
-          !editing && (numbering
+          !editBusy && (numbering
             ? numberReady
             : extracting
             ? extractReady
@@ -925,7 +942,7 @@ export default function App() {
         splitParts={summarizeParts(splitLabels)}
         canClearCuts={cutAfter.length > 0}
         onClearCuts={() => publishCuts([])}
-        onPick={() => inputRef.current?.click()}
+        onPick={() => { if (!editBusy) inputRef.current?.click() }}
         onMoveStart={() => (merging ? moveSelectedFile(0) : moveSelection(0))}
         onMoveBefore={() => (merging ? moveSelectedFile(selectedFileIndex - 1) : moveSelection(beforeFirst - 1))}
         onMoveAfter={() => (merging ? moveSelectedFile(selectedFileIndex + 1) : moveSelection(beforeFirst + 1))}
@@ -938,7 +955,7 @@ export default function App() {
           void (numbering ? prepareNumber() : extracting ? prepareExtract() : splitting ? prepareSplit() : prepare())
         }
         onDownload={numbering ? downloadNumber : extracting ? downloadExtract : splitting ? downloadSplit : download}
-        editDesk={<EditDesk model={inspection} />}
+        editDesk={<EditDesk model={inspection} busy={editBusy} />}
         numberDesk={
           numbering && numberMode === 'asistido' && numberStep === 'insercion' ? (
             <NumberDesk

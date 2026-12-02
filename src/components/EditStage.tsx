@@ -1,14 +1,17 @@
-import { useEffect, useRef, useState } from 'react'
-import type { EditInspectionModel } from '../hooks/useEditInspection'
+import { useEffect, useRef, useState, type PointerEvent } from 'react'
+import type { VisualObject, EditInspectionModel } from '../hooks/useEditInspection'
 import { actionIcons, Icon } from './icons'
 
 const types: Record<number, string> = { 1: 'Texto', 2: 'Trazado', 3: 'Imagen', 4: 'Sombreado', 5: 'Grupo' }
 const button = 'rounded-lg border border-line bg-card px-3 py-1.5 text-sm hover:bg-raise disabled:opacity-40'
 const heading = 'text-[11px] font-semibold tracking-[0.12em] text-gold uppercase'
 
-export function EditStage({ model, pageCount }: { model: EditInspectionModel; pageCount: number }) {
+export function EditStage({ model, pageCount, busy }: { model: EditInspectionModel; pageCount: number; busy: boolean }) {
   const { preview, error, loading, pageIndex, move, zoom, setZoom, selectedIndex, select } = model
   const scroll = useRef<HTMLDivElement>(null)
+  const sheet = useRef<HTMLDivElement>(null)
+  const drag = useRef<{index:number;x:number;y:number;pid:number}|null>(null)
+  const [offset,setOffset]=useState<{index:number;x:number;y:number}|null>(null)
   const [available, setAvailable] = useState(600)
   useEffect(() => {
     const element = scroll.current
@@ -24,13 +27,37 @@ export function EditStage({ model, pageCount }: { model: EditInspectionModel; pa
   const objects = preview && !preview.imageOnly ? [...preview.objects].sort((a,b) =>
     b.rect[2]*b.rect[3]-a.rect[2]*a.rect[3] || a.index-b.index,
   ) : []
+  function startDrag(e: PointerEvent<HTMLButtonElement>,o:VisualObject) {
+    if(busy||preview?.protected||!preview||![1,2,3].includes(o.type)||e.button!==0) return
+    e.stopPropagation()
+    select(o.index)
+    drag.current={index:o.index,x:e.clientX,y:e.clientY,pid:e.pointerId}
+    e.currentTarget.setPointerCapture(e.pointerId)
+  }
+  function moveDrag(e:PointerEvent<HTMLButtonElement>) {
+    const d=drag.current
+    if(d&&d.pid===e.pointerId) setOffset({index:d.index,x:e.clientX-d.x,y:e.clientY-d.y})
+  }
+  function endDrag(e:PointerEvent<HTMLButtonElement>) {
+    const d=drag.current
+    drag.current=null;setOffset(null)
+    if(!d||d.pid!==e.pointerId||!preview||!sheet.current) return
+    const dx=e.clientX-d.x,dy=e.clientY-d.y
+    if(Math.hypot(dx,dy)<4)return
+    // The preview transform was generated at a known raster scale.
+    const scale=sheet.current.clientWidth/preview.width
+    const rasterScale=Math.min(2,1800/Math.max(preview.width,preview.height))
+    const [a,b,c,dd]=preview.inverse
+    const x=dx/scale*rasterScale,y=dy/scale*rasterScale
+    void model.apply({kind:'transform',index:d.index,dx:a*x+c*y,dy:b*x+dd*y,sx:1,sy:1,angle:0},'Mover objeto')
+  }
   return (
     <section className="flex min-h-0 flex-1 flex-col">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <button className={button} type="button" disabled={pageIndex <= 0} onClick={() => move(pageIndex-1)} aria-label="Página anterior"><Icon svg={actionIcons.antes}/></button>
+          <button className={button} type="button" disabled={busy || pageIndex <= 0} onClick={() => move(pageIndex-1)} aria-label="Página anterior"><Icon svg={actionIcons.antes}/></button>
           <span className="text-sm text-muted">Página {pageIndex+1} de {pageCount}</span>
-          <button className={button} type="button" disabled={pageIndex+1 >= pageCount} onClick={() => move(pageIndex+1)} aria-label="Página siguiente"><Icon svg={actionIcons.despues}/></button>
+          <button className={button} type="button" disabled={busy || pageIndex+1 >= pageCount} onClick={() => move(pageIndex+1)} aria-label="Página siguiente"><Icon svg={actionIcons.despues}/></button>
         </div>
         <div className="flex items-center gap-2">
           <button className={button} type="button" disabled={zoom<=50} onClick={() => setZoom(z => Math.max(50,z-25))} aria-label="Reducir zoom">−</button>
@@ -40,7 +67,7 @@ export function EditStage({ model, pageCount }: { model: EditInspectionModel; pa
       </div>
       <div ref={scroll} className="min-h-0 flex-1 overflow-auto" onClick={() => select(null)}>
         {preview ? (
-          <div className="relative mx-auto my-2 overflow-hidden bg-white shadow-md" style={{ width, aspectRatio: preview.width / preview.height }} onClick={event => { event.stopPropagation(); select(null) }}>
+          <div ref={sheet} className="relative mx-auto my-2 overflow-hidden bg-white shadow-md" style={{ width, aspectRatio: preview.width / preview.height }} onClick={event => { event.stopPropagation(); select(null) }}>
             <img className="absolute inset-0 h-full w-full select-none" draggable={false} src={preview.url} alt={'Página '+(pageIndex+1)} />
             {objects.map(o => (
               <button
@@ -50,8 +77,12 @@ export function EditStage({ model, pageCount }: { model: EditInspectionModel; pa
                 aria-pressed={selectedIndex===o.index}
                 title={(types[o.type] ?? 'Objeto')+(o.text ? ': '+o.text.slice(0,80) : '')}
                 onClick={event => { event.stopPropagation(); select(o.index) }}
+                onPointerDown={e=>startDrag(e,o)}
+                onPointerMove={moveDrag}
+                onPointerUp={endDrag}
+                onPointerCancel={()=>{drag.current=null;setOffset(null)}}
                 className={'absolute border focus-visible:outline-2 focus-visible:outline-stamp '+(selectedIndex===o.index ? 'z-10 border-stamp bg-stamp/15' : 'border-transparent hover:border-stamp hover:bg-stamp/10')}
-                style={{ left:o.rect[0]*100+'%',top:o.rect[1]*100+'%',width:Math.max(.2,o.rect[2]*100)+'%',height:Math.max(.2,o.rect[3]*100)+'%' }}
+                style={{ left:o.rect[0]*100+'%',top:o.rect[1]*100+'%',width:Math.max(.2,o.rect[2]*100)+'%',height:Math.max(.2,o.rect[3]*100)+'%',touchAction:'none',cursor:!busy&&!preview.protected&&[1,2,3].includes(o.type)?'move':'default',transform:offset?.index===o.index?'translate('+offset.x+'px,'+offset.y+'px)':undefined }}
               />
             ))}
           </div>
@@ -63,10 +94,12 @@ export function EditStage({ model, pageCount }: { model: EditInspectionModel; pa
   )
 }
 
-export function EditDesk({ model }: { model: EditInspectionModel }) {
+export function EditDesk({ model, busy }: { model: EditInspectionModel; busy: boolean }) {
   const { preview, selected, selectedIndex, select, error } = model
   return (
     <div className="space-y-4">
+      {model.editError && <p role="alert" className="rounded-lg border border-note-line bg-note-bg p-3 text-sm text-note">{model.editError}</p>}
+      {preview?.protected && <p className="text-sm text-note">PDF protegido: solo inspección.</p>}
       <section>
         <h2 className={heading}>Objetos de la página</h2>
         {!preview ? <p className="mt-2 text-sm text-muted">{error ?? 'Abre un PDF digital para inspeccionar sus elementos.'}</p> : (
@@ -107,11 +140,83 @@ export function EditDesk({ model }: { model: EditInspectionModel }) {
               {selected.size !== undefined && <div><dt className="text-xs text-muted">Tamaño</dt><dd>{selected.size.toFixed(2)} pt</dd></div>}
               {selected.color && <div><dt className="text-xs text-muted">Relleno</dt><dd className="flex items-center gap-2"><span className="inline-block h-4 w-4 rounded border border-line" style={{background:selected.color}}/>{selected.color}</dd></div>}
             </dl>
-            <p className="text-xs text-muted">Coordenadas PDF desde el origen de la página. Los grupos se inspeccionan como un único objeto.</p>
+            <ObjectControls key={preview?.url+'-'+selected.index} object={selected} model={model} disabled={busy||!!preview?.protected} />
           </div>
         ) : <p className="mt-2 text-sm text-muted">Selecciona un elemento en el lienzo o en la lista.</p>}
       </section>
-      <p className="border-t border-line pt-3 text-xs text-muted">Primera etapa: inspección y selección. El archivo permanece intacto.</p>
+      <p className="border-t border-line pt-3 text-xs text-muted">Trabajamos en caché. Prepara y descarga una copia nueva; el original no cambia.</p>
     </div>
   )
+}
+
+
+const inputClass='w-full rounded-lg border border-line bg-well px-2 py-1.5 text-sm text-ink'
+function ObjectControls({object,model,disabled}:{object:VisualObject;model:EditInspectionModel;disabled:boolean}) {
+  const [text,setText]=useState(object.text??'')
+  const [fill,setFill]=useState(object.color??'#000000')
+  const [stroke,setStroke]=useState(object.stroke??'#000000')
+  const [strokeWidth,setStrokeWidth]=useState(String(object.strokeWidth??1))
+  const [dx,setDx]=useState('0'),[dy,setDy]=useState('0')
+  const [sx,setSx]=useState('100'),[sy,setSy]=useState('100'),[angle,setAngle]=useState('0')
+  const [imageError,setImageError]=useState('')
+  const [decoding,setDecoding]=useState(false)
+  const imageInput=useRef<HTMLInputElement>(null)
+  const locked=disabled||decoding
+  const editable=[1,2,3].includes(object.type)
+  if(!editable)return <p className="text-xs text-muted">Los grupos y sombreados todavía son de solo lectura.</p>
+  const validTransform=[dx,dy,sx,sy,angle].every(v=>v.trim()!==''&&Number.isFinite(Number(v)))&&Number(sx)>0&&Number(sy)>0
+  async function replace(file:File) {
+    setImageError('');setDecoding(true)
+    let bitmap: ImageBitmap|undefined
+    try {
+      if(!['image/jpeg','image/png','image/webp'].includes(file.type)) throw new Error('Elige PNG, JPEG o WebP.')
+      if(file.size>40*1024*1024)throw new Error('La imagen supera los 40 MB.')
+      bitmap=await createImageBitmap(file)
+      if(bitmap.width*bitmap.height>20_000_000)throw new Error('La imagen supera los 20 megapíxeles.')
+      const canvas=document.createElement('canvas')
+      canvas.width=bitmap.width;canvas.height=bitmap.height
+      const ctx=canvas.getContext('2d',{willReadFrequently:true})
+      if(!ctx)throw new Error('No se pudo decodificar la imagen.')
+      ctx.drawImage(bitmap,0,0)
+      const rgba=new Uint8Array(ctx.getImageData(0,0,canvas.width,canvas.height).data)
+      const width=canvas.width,height=canvas.height
+      canvas.width=0;canvas.height=0
+      await model.apply({kind:'image',index:object.index,width,height,rgba},'Reemplazar imagen')
+    }catch(error){setImageError(error instanceof Error?error.message:String(error))}
+    finally{bitmap?.close();setDecoding(false)}
+  }
+  return <div className="space-y-3 border-t border-line pt-3">
+    {object.type===1&&object.text&&<section className="space-y-2">
+      <h3 className={heading}>Editar texto</h3>
+      <textarea className={inputClass} aria-label="Nuevo texto" rows={3} value={text} disabled={locked} onChange={e=>setText(e.target.value)}/>
+      {object.embedded&&<p className="text-xs text-muted">Fuente incrustada. Los caracteres ausentes en la fuente se rechazan.</p>}
+      <button type="button" className={button} disabled={locked||!text.trim()||text===object.text} onClick={()=>void model.apply({kind:'text',index:object.index,text},'Modificar texto')}>Aplicar texto</button>
+    </section>}
+    {(object.type===1||(object.type===2&&object.filled))&&object.color&&<section>
+      <h3 className={heading}>Relleno</h3>
+      <div className="mt-2 flex items-center gap-2"><input type="color" aria-label="Color de relleno" value={fill} disabled={locked} onChange={e=>setFill(e.target.value)}/><button className={button} type="button" disabled={locked||fill===object.color} onClick={()=>void model.apply({kind:'fill',index:object.index,color:fill},'Cambiar relleno')}>Aplicar</button></div>
+    </section>}
+    {object.type===2&&object.stroked&&object.stroke&&<section className="space-y-2">
+      <h3 className={heading}>Contorno</h3>
+      <div className="flex items-center gap-2"><input type="color" aria-label="Color de contorno" value={stroke} disabled={locked} onChange={e=>setStroke(e.target.value)}/><label className="flex-1 text-xs text-muted">Grosor (pt)<input className={inputClass} type="number" min="0" step=".1" value={strokeWidth} disabled={locked} onChange={e=>setStrokeWidth(e.target.value)}/></label></div>
+      <button type="button" className={button} disabled={locked||!strokeWidth.trim()||Number(strokeWidth)<0||!Number.isFinite(Number(strokeWidth))} onClick={()=>void model.apply({kind:'stroke',index:object.index,color:stroke,width:Number(strokeWidth)},'Cambiar contorno')}>Aplicar contorno</button>
+    </section>}
+    {object.type===3&&<section className="space-y-2">
+      <h3 className={heading}>Imagen</h3>
+      {object.pixels&&<p className="text-xs text-muted">{object.pixels[0]} × {object.pixels[1]} px</p>}
+      <input ref={imageInput} type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void replace(f)}}/>
+      <button type="button" className={button} disabled={locked} onClick={()=>imageInput.current?.click()}>Reemplazar imagen</button>
+      {imageError&&<p className="text-xs text-stamp">{imageError}</p>}
+      <p className="text-xs text-muted">Conserva la posición y la caja de la imagen; otra proporción puede deformarla.</p>
+    </section>}
+    <section className="space-y-2">
+      <h3 className={heading}>Transformar</h3>
+      <div className="grid grid-cols-2 gap-2">
+        {([[dx,setDx,'Mover X (pt)'],[dy,setDy,'Mover Y (pt)'],[sx,setSx,'Escala X (%)'],[sy,setSy,'Escala Y (%)'],[angle,setAngle,'Rotación (°)']] as [string,(v:string)=>void,string][]).map(([value,set,label])=><label key={label} className="text-xs text-muted">{label}<input type="number" step="any" className={inputClass} value={value} disabled={locked} onChange={e=>set(e.target.value)}/></label>)}
+      </div>
+      <button type="button" className={button} disabled={locked||!validTransform} onClick={()=>void model.apply({kind:'transform',index:object.index,dx:Number(dx),dy:Number(dy),sx:Number(sx)/100,sy:Number(sy)/100,angle:Number(angle)},'Transformar objeto')}>Aplicar transformación</button>
+      <p className="text-xs text-muted">Y positivo hacia arriba. También puedes arrastrar objetos en la página.</p>
+    </section>
+    <button type="button" className={button+' text-stamp'} disabled={locked} onClick={()=>{if(window.confirm('¿Eliminar este objeto de la copia de trabajo?'))void model.apply({kind:'delete',index:object.index},'Eliminar objeto')}}>Eliminar objeto</button>
+  </div>
 }

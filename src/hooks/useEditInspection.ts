@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { DocFile, DocPage } from '../document'
+import type { EditAction } from '../pdf/edit-object'
 import type { Inspection, PdfObject } from '../pdf/edit-inspection'
 import { loadPdf } from '../pdf/thumbs'
 
@@ -11,16 +12,23 @@ type Preview = {
   objects: VisualObject[]
   total: number
   imageOnly: boolean
+  protected: boolean
+  inverse: [number, number, number, number]
 }
 type PageResult = { file: DocFile; pageId: string; data: Preview }
 type PageError = { file: DocFile; pageId: string; message: string }
 
-export function useEditInspection(files: DocFile[], pages: DocPage[], active: boolean) {
+export function useEditInspection(files: DocFile[], pages: DocPage[], active: boolean, onCommit: (file: DocFile, bytes: Uint8Array, label: string) => void) {
   const [pageId, setPageId] = useState<string | null>(null)
   const [result, setResult] = useState<PageResult | null>(null)
   const [failure, setFailure] = useState<PageError | null>(null)
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null)
   const [zoom, setZoom] = useState(100)
+  const [mutating, setMutating] = useState(false)
+  const [editError, setEditError] = useState<string | null>(null)
+  const mutationLock = useRef(false)
+  const context = useRef({files, pages, active, onCommit})
+  context.current = {files, pages, active, onCommit}
   const worker = useRef<Worker | null>(null)
   const serial = useRef(0)
   const current = pages.find(p => p.id === pageId) ?? pages[0]
@@ -37,7 +45,7 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
   }, [active])
 
   useEffect(() => {
-    setResult(null); setFailure(null); setSelectedIndex(null)
+    setResult(null); setFailure(null); setSelectedIndex(null); setEditError(null)
     if (!active || !file || currentId === undefined || sourceIndex === undefined) return
     let stopped = false
     let objectUrl: string | null = null
@@ -103,7 +111,8 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
         })
         objectUrl = URL.createObjectURL(blob)
         setResult({ file: targetFile, pageId: targetId, data: {
-          url: objectUrl, width: base.width, height: base.height, objects, total: data.total, imageOnly: data.imageOnly,
+          url: objectUrl, width: base.width, height: base.height, objects, total: data.total, imageOnly: data.imageOnly, protected: data.protected,
+          inverse: (() => { const [a,b,c,d] = viewport.transform; const det=a*d-b*c; return [d/det,-b/det,-c/det,a/det].map(v=>v) as Preview['inverse'] })(),
         } })
       } catch (err) {
         if (!stopped) setFailure({ file: targetFile, pageId: targetId, message: err instanceof Error ? err.message : String(err) })
@@ -133,15 +142,44 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
   }, [active])
 
   function move(index: number) {
+    if (mutationLock.current) return
     const next = pages[index]
     if (next) { setPageId(next.id); setSelectedIndex(null) }
   }
 
+  async function apply(action: EditAction, label: string) {
+    if (context.current.files !== files || context.current.pages !== pages || !context.current.active || mutationLock.current || !active || !file || !preview || preview.protected || preview.imageOnly || sourceIndex===undefined) return
+    if (!preview.objects.some(o=>o.index===action.index && [1,2,3].includes(o.type))) return
+    mutationLock.current=true
+    setMutating(true);setEditError(null)
+    let w: Worker | null=null
+    try {
+      const result=await new Promise<Uint8Array>((resolve,reject)=>{
+        w=new Worker(new URL('../pdf/edit-inspection.worker.ts',import.meta.url),{type:'module'})
+        w.onmessage=(event:MessageEvent<{id:number;bytes?:Uint8Array;error?:string}>)=>{
+          if(event.data.bytes) resolve(event.data.bytes)
+          else reject(new Error(event.data.error??'No se pudo editar el objeto.'))
+        }
+        w.onerror=event=>reject(new Error(event.message||'Error del motor de edición.'))
+        w.onmessageerror=()=>reject(new Error('Respuesta inválida del motor de edición.'))
+        w.postMessage({id:1,bytes:file.bytes,pageIndex:sourceIndex,action})
+      })
+      const now=context.current
+      if(!now.active||!now.files.includes(file)||now.pages!==pages) throw new Error('El documento cambió durante la edición. No se aplicó la copia.')
+      now.onCommit(file,result,label)
+    } catch(error) {setEditError(error instanceof Error?error.message:String(error))}
+    finally {
+      if(w) (w as Worker).terminate()
+      mutationLock.current=false
+      setMutating(false)
+    }
+  }
+
   return {
-    preview, error, pageIndex, move, zoom, setZoom,
+    preview, error, editError, mutating, apply, pageIndex, move, zoom, setZoom,
     loading: !!(active && file && !preview && !error),
     selectedIndex,
-    select: setSelectedIndex,
+    select: (index: number | null) => { if (!mutationLock.current) setSelectedIndex(index) },
     selected: preview?.objects.find(o => o.index === selectedIndex) ?? null,
   }
 }

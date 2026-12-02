@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.2.1",
+    "date": "2026-12-02",
+    "title": "Edición de objetos PDF",
+    "added": [
+      "Modifica texto con la fuente original, mueve, escala, rota y elimina objetos de primer nivel.",
+      "Cambia rellenos y contornos de trazados y reemplaza imágenes.",
+      "Historial compartido de cambios en caché y descarga de una copia editada."
+    ],
+    "changed": [
+      "Los originales son inmutables; los PDF protegidos y las páginas de solo imágenes no se editan. Las fuentes incrustadas tienen restricciones."
+    ]
+  },
+  {
     "version": "0.2.0",
     "date": "2026-12-02",
     "title": "Editor PDF: primera etapa",

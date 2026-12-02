@@ -1,0 +1,136 @@
+import { inspectLoadedPage, inspectPage, readBytes, withDocumentPage, withMemory, writeBytes, type Engine, type PdfObject } from './edit-inspection.ts'
+
+export type EditAction =
+  | { kind:'text'; index:number; text:string }
+  | { kind:'transform'; index:number; dx:number; dy:number; sx:number; sy:number; angle:number }
+  | { kind:'fill'; index:number; color:string }
+  | { kind:'stroke'; index:number; color:string; width:number }
+  | { kind:'image'; index:number; width:number; height:number; rgba:Uint8Array }
+  | { kind:'delete'; index:number }
+
+function ensure(ok:unknown,message:string): asserts ok {
+  if(!ok) throw new Error(message)
+}
+function rgb(hex:string): [number,number,number] {
+  ensure(/^#[0-9a-f]{6}$/i.test(hex),'Color no válido.')
+  return [1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)) as [number,number,number]
+}
+
+function saveDocument(e:Engine,doc:number):Uint8Array {
+  const writer=e.PDFiumExt_OpenFileWriter()
+  ensure(writer,'No se pudo crear el archivo de salida.')
+  try {
+    ensure(e.PDFiumExt_SaveAsCopy(doc,writer),'PDFium no pudo guardar la copia.')
+    const size=e.PDFiumExt_GetFileWriterSize(writer)
+    ensure(size>0,'La copia está vacía.')
+    return withMemory(e,size,p=>{
+      ensure(e.PDFiumExt_GetFileWriterData(writer,p,size)===size,'La copia está incompleta.')
+      return readBytes(e,p,size)
+    })
+  } finally {e.PDFiumExt_CloseFileWriter(writer)}
+}
+
+function replaceImage(e:Engine,page:number,obj:number,action:Extract<EditAction,{kind:'image'}>) {
+  const {width,height,rgba}=action
+  ensure(Number.isInteger(width)&&Number.isInteger(height)&&width>0&&height>0&&width*height<=20_000_000&&rgba.byteLength===width*height*4,'Imagen inválida o demasiado grande (máximo 20 megapíxeles).')
+  const bmp=e.FPDFBitmap_Create(width,height,1)
+  ensure(bmp,'No se pudo reservar la imagen.')
+  try {
+    const ptr=e.FPDFBitmap_GetBuffer(bmp), stride=e.FPDFBitmap_GetStride(bmp)
+    ensure(ptr&&stride>=width*4,'No se pudo acceder a la imagen.')
+    const row=new Uint8Array(stride)
+    for(let y=0;y<height;y++) {
+      for(let x=0;x<width;x++) {
+        const i=(y*width+x)*4,j=x*4
+        row[j]=rgba[i+2];row[j+1]=rgba[i+1];row[j+2]=rgba[i];row[j+3]=rgba[i+3]
+      }
+      writeBytes(e,ptr+y*stride,row)
+    }
+    withMemory(e,4,p=>{
+      e.pdfium.setValue(p,page,'i32')
+      ensure(e.FPDFImageObj_SetBitmap(p,1,obj,bmp),'No se pudo reemplazar la imagen.')
+    })
+  } finally {e.FPDFBitmap_Destroy(bmp)}
+}
+
+export function editObject(e:Engine,bytes:Uint8Array,pageIndex:number,action:EditAction):Uint8Array {
+  let original:PdfObject|undefined
+  let originalTotal=0
+  const output=withDocumentPage(e,bytes,pageIndex,(doc,page)=>{
+    const info=inspectLoadedPage(e,doc,page)
+    ensure(!info.protected,'No se permite editar PDF protegidos.')
+    ensure(!info.imageOnly,'Página de solo imágenes: no se edita sin OCR.')
+    const item=info.objects.find(o=>o.index===action.index)
+    ensure(item&&[1,2,3].includes(item.type),'Este objeto todavía no admite edición.')
+    original=item;originalTotal=info.total
+    const obj=e.FPDFPage_GetObject(page,item.index)
+    ensure(obj,'El objeto ya no existe.')
+    switch(action.kind) {
+      case 'text': {
+        ensure(item.type===1&&item.text&&action.text.trim()&&action.text.length<=10000&&!/[\r\n\u0000]/.test(action.text),'Introduce texto válido de una sola línea.')
+        const font=e.FPDFTextObj_GetFont(obj)
+        ensure(font,'No se identificó la fuente original.')
+        // Subset/custom encodings may not contain new glyphs. Never substitute a different face silently.
+        if(e.FPDFFont_GetIsEmbedded(font)!==0) {
+          ensure([...action.text].every(c=>item.text!.includes(c)),'La fuente incrustada podría no incluir los caracteres nuevos. No se reemplazó la fuente.')
+        }
+        withMemory(e,(action.text.length+1)*2,p=>{
+          e.pdfium.stringToUTF16(action.text,p,(action.text.length+1)*2)
+          ensure(e.FPDFText_SetText(obj,p),'PDFium no pudo codificar el texto con la fuente original.')
+        })
+        break
+      }
+      case 'transform': {
+        const {dx,dy,sx,sy,angle}=action
+        ensure([dx,dy,sx,sy,angle].every(Number.isFinite)&&Math.abs(dx)<=100000&&Math.abs(dy)<=100000&&sx>0&&sx<=20&&sy>0&&sy<=20&&Math.abs(angle)<=3600,'Transformación fuera de rango.')
+        const [l,b,r,t]=item.bounds,x=(l+r)/2,y=(b+t)/2
+        const theta=angle*Math.PI/180,c=Math.cos(theta),s=Math.sin(theta)
+        const a=c*sx,bb=s*sx,cc=-s*sy,d=c*sy
+        // Apply the affine transform in page coordinates around the object's center.
+        withMemory(e,24,p=>{
+          ;[a,bb,cc,d,x-a*x-cc*y+dx,y-bb*x-d*y+dy].forEach((v,i)=>e.pdfium.setValue(p+i*4,v,'float'))
+          ensure(e.FPDFPageObj_TransformF(obj,p),'No se pudo transformar el objeto.')
+        })
+        break
+      }
+      case 'fill': {
+        ensure((item.type===1||item.type===2)&&item.color&&(item.type!==2||item.filled),'El objeto no tiene un relleno editable.')
+        const [r,g,b]=rgb(action.color)
+        ensure(e.FPDFPageObj_SetFillColor(obj,r,g,b,item.alpha??255),'No se pudo cambiar el relleno.')
+        break
+      }
+      case 'stroke': {
+        ensure(item.type===2&&item.stroked&&item.stroke,'El trazado no tiene contorno editable.')
+        ensure(Number.isFinite(action.width)&&action.width>=0&&action.width<=100,'Grosor de contorno no válido.')
+        const [r,g,b]=rgb(action.color)
+        ensure(e.FPDFPageObj_SetStrokeColor(obj,r,g,b,item.strokeAlpha??255)&&e.FPDFPageObj_SetStrokeWidth(obj,action.width),'No se pudo cambiar el contorno.')
+        break
+      }
+      case 'image': {
+        ensure(item.type===3,'Selecciona una imagen.')
+        replaceImage(e,page,obj,action)
+        break
+      }
+      case 'delete': {
+        ensure(e.FPDFPage_RemoveObject(page,obj),'No se pudo eliminar el objeto.')
+        e.FPDFPageObj_Destroy(obj)
+        break
+      }
+    }
+    ensure(e.FPDFPage_GenerateContent(page),'No se pudo regenerar el contenido de la página.')
+    return saveDocument(e,doc)
+  })
+  // Validate actual serialized output before it enters the cache.
+  const after=inspectPage(e,output,pageIndex)
+  ensure(original,'No se identificó el objeto original.')
+  ensure(after.total===originalTotal-(action.kind==='delete'?1:0),'La estructura de objetos cambió inesperadamente. No se aplicó la edición.')
+  if(action.kind!=='delete') {
+    const item=after.objects.find(o=>o.index===action.index)
+    ensure(item&&item.type===original.type,'No se pudo verificar el objeto guardado.')
+    if(action.kind==='text') ensure(item.text===action.text,'El texto guardado no coincide. No se aplicó la edición.')
+    if(action.kind==='fill') ensure(item.color===action.color.toLowerCase(),'No se pudo verificar el relleno.')
+    if(action.kind==='stroke') ensure(item.stroke===action.color.toLowerCase()&&Math.abs((item.strokeWidth??-1)-action.width)<0.01,'No se pudo verificar el contorno.')
+    if(action.kind==='image') ensure(item.pixels?.[0]===action.width&&item.pixels?.[1]===action.height,'No se pudo verificar la imagen guardada.')
+  }
+  return output
+}
