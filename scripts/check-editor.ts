@@ -4,7 +4,7 @@ import { placements } from '../src/pdf/compression-placements.ts'
 import fontkit from '@pdf-lib/fontkit'
 import { readFontPermission, permitsFontEditing, analyzeFont } from '../src/pdf/font-engine.ts'
 import { readFileSync } from 'node:fs'
-import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
+import { PDFDocument, PDFName, StandardFonts, rgb } from 'pdf-lib'
 import { viewportRectangle, inverseLinear, viewportDelta, caretFromGlyphs, dragMotion, toggleObjectSelection } from '../src/pdf/edit-geometry.ts'
 import { missingFontCharacters } from '../src/pdf/edit-fonts.ts'
 import { createInspectionEngine, inspectPage, readIsolatedText, withDocumentPage } from '../src/pdf/edit-inspection.ts'
@@ -316,3 +316,35 @@ const imagePlacements=placements(engine,withImage,new Set(Array.from({length:409
 assert.ok(imagePlacements)
 assert.ok(imagePlacements.some(p=>Math.abs(p.widthPt-50)<.01&&Math.abs(p.heightPt-50)<.01),'La matriz de una imagen debe representar su tamaño colocado en puntos.')
 console.log('compresión: conservación de objetos y resolución colocada ok')
+
+
+// Exercise replacement of a shared RGB image using a deterministic JPEG
+// fixture. The actual browser encoder is tested interactively.
+const rgbDoc=await PDFDocument.create()
+const rgbPage=rgbDoc.addPage([400,300])
+const rgbRaw=new Uint8Array(128*64*3)
+let seed=12345
+for(let i=0;i<rgbRaw.length;i++){
+  seed=(Math.imul(seed,1664525)+1013904223)>>>0
+  rgbRaw[i]=[100,120,140][i%3]+(seed>>>24)%31-15
+}
+const rgbImage=rgbDoc.context.register(rgbDoc.context.stream(rgbRaw,{Type:'XObject',Subtype:'Image',Width:128,Height:64,ColorSpace:'DeviceRGB',BitsPerComponent:8}))
+rgbPage.node.set(PDFName.of('Resources'),rgbDoc.context.obj({XObject:{I0:rgbImage}}))
+rgbPage.node.set(PDFName.of('Contents'),rgbDoc.context.register(rgbDoc.context.stream('q 24 0 0 12 20 20 cm /I0 Do Q\nq 12 0 0 6 70 20 cm /I0 Do Q\n')))
+const rgbPdf=await rgbDoc.save({useObjectStreams:false,updateFieldAppearances:false})
+const rgbOriginal=rgbPdf.slice()
+const jpegFixture=Uint8Array.from(Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAAQACADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDPooorvOEKKKKAP//Z','base64'))
+let requested:[number,number]|undefined
+const rgbCompressed=await compressPdf(rgbPdf,{mode:'images',dpi:96,quality:.8},(b,l)=>placements(engine,b,l),async(_image,w,h)=>{
+  requested=[w,h]
+  return jpegFixture
+})
+assert.deepEqual(requested,[32,16])
+assert.equal(rgbCompressed.images,1)
+assert.ok(rgbCompressed.after<rgbCompressed.before)
+const rgbBefore=inspectPage(engine,rgbPdf,0),rgbAfter=inspectPage(engine,rgbCompressed.bytes,0)
+assert.equal(rgbAfter.total,2)
+assert.ok(rgbAfter.objects.every(o=>o.type===3&&o.pixels?.[0]===32&&o.pixels?.[1]===16))
+assert.deepEqual(rgbAfter.objects.map(o=>o.bounds),rgbBefore.objects.map(o=>o.bounds))
+assert.deepEqual(rgbPdf,rgbOriginal)
+console.log('compresión de imagen compartida y geometría conservada ok')
