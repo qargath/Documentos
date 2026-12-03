@@ -1,4 +1,4 @@
-import type {RasterFormat} from './conversion-layout.ts'
+import {MAX_PIXELS,type RasterFormat} from './conversion-layout.ts'
 import {tiffMetadata,type Density} from './tiff.ts'
 const ascii=(b:Uint8Array,p:number,n:number)=>String.fromCharCode(...b.subarray(p,p+n))
 function join(parts:Uint8Array[]){const out=new Uint8Array(parts.reduce((n,p)=>n+p.length,0));let offset=0;for(const p of parts){out.set(p,offset);offset+=p.length}return out}
@@ -56,8 +56,31 @@ function exifDensity(dpi:number){
   return b
 }
 export function assertStaticRaster(bytes:Uint8Array,format:RasterFormat){
-  if(format==='png'&&pngChunks(bytes).some(c=>c.kind==='acTL'))throw new Error('PNG animado no compatible.')
-  if(format==='webp'&&webpChunks(bytes).some(c=>c.kind==='ANIM'||c.kind==='ANMF'))throw new Error('WebP animado no compatible.')
+  let width=0,height=0
+  if(format==='tiff')return // The TIFF decoder validates the directory before allocating.
+  if(format==='png'){
+    const chunks=pngChunks(bytes)
+    if(chunks.some(c=>c.kind==='acTL'))throw new Error('PNG animado no compatible.')
+    const header=chunks[0]
+    if(header?.kind!=='IHDR'||header.data.length!==13)throw new Error('Cabecera PNG inválida.')
+    const v=new DataView(header.data.buffer,header.data.byteOffset,header.data.length)
+    width=v.getUint32(0);height=v.getUint32(4)
+  }else if(format==='jpeg'){
+    const sof=jpegSegments(bytes).find(s=>[0xc0,0xc1,0xc2,0xc3,0xc5,0xc6,0xc7,0xc9,0xca,0xcb,0xcd,0xce,0xcf].includes(s.marker))
+    if(!sof||sof.end-sof.data<6)throw new Error('Dimensiones JPEG no disponibles.')
+    const v=new DataView(bytes.buffer,bytes.byteOffset+sof.data,sof.end-sof.data)
+    height=v.getUint16(1);width=v.getUint16(3)
+  }else{
+    const chunks=webpChunks(bytes)
+    if(chunks.some(c=>c.kind==='ANIM'||c.kind==='ANMF'))throw new Error('WebP animado no compatible.')
+    const extended=chunks.find(c=>c.kind==='VP8X')?.data
+    const lossy=chunks.find(c=>c.kind==='VP8 ')?.data
+    const lossless=chunks.find(c=>c.kind==='VP8L')?.data
+    if(extended?.length===10){width=1+extended[4]+(extended[5]<<8)+(extended[6]<<16);height=1+extended[7]+(extended[8]<<8)+(extended[9]<<16)}
+    else if(lossy&&lossy.length>=10&&lossy[3]===157&&lossy[4]===1&&lossy[5]===42){width=(lossy[6]+(lossy[7]<<8))&0x3fff;height=(lossy[8]+(lossy[9]<<8))&0x3fff}
+    else if(lossless&&lossless.length>=5&&lossless[0]===47){const v=new DataView(lossless.buffer,lossless.byteOffset,lossless.length).getUint32(1,true);width=1+(v&0x3fff);height=1+((v>>>14)&0x3fff)}
+  }
+  if(![width,height].every(n=>Number.isInteger(n)&&n>0&&n<=32767)||width*height>MAX_PIXELS)throw new Error('Dimensiones de imagen fuera de los límites.')
 }
 export function readRasterMetadata(bytes:Uint8Array,format:RasterFormat):{density?:Density;orientation:number}{
   let density:Density|undefined,orientation=1

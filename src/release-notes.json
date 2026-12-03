@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.2.15",
+    "date": "2026-12-02",
+    "title": "Convertir PDF e imágenes",
+    "added": [
+      "PDF a PNG, JPEG, TIFF y WebP con selección de páginas, resolución configurable y metadatos de DPI.",
+      "Imágenes a PDF con orden, tamaño físico original o papel fijo/personalizado, orientación, márgenes y ajuste.",
+      "Exportación individual o ZIP, vista bajo demanda y aplicación opcional del PDF al workspace con historial."
+    ],
+    "changed": [
+      "TIFF RGB sin pérdida se genera por franjas para reducir el uso de memoria. Los límites y formatos no compatibles se informan sin reducir resolución ni omitir páginas."
+    ]
+  },
+  {
     "version": "0.2.14",
     "date": "2026-12-02",
     "title": "Corrección de compilación de Comprimir",

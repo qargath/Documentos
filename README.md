@@ -111,7 +111,7 @@ En el pie de la barra, la pestaña de la izquierda muestra la versión. Al abrir
 
 ## Lo que todavía no está
 
-Convertir y Proteger aparecen en la lista, pero aún no se pueden usar.
+Proteger aparece en la lista, pero aún no se puede usar.
 
 Un PDF con contraseña no se puede abrir.
 
@@ -146,3 +146,11 @@ El editor abre bajo demanda una copia de trabajo de una página compatible. Cada
 ## Comprimir
 
 El modo sin pérdida comprime flujos sin filtro y reempaqueta objetos sin recomprimir los datos ya filtrados. El modo Optimizar imágenes permite perfiles de 96, 150, 300, 600 y 1200 DPI, dimensiones originales y calidad JPEG. Solo modifica imágenes RGB de 8 bits compatibles, con dimensiones físicas verificables mediante PDFium. No cambia máscaras, CMYK, perfiles ICC ni imágenes con estructuras no compatibles; los documentos con formularios, anotaciones, capas o formas complejas omiten la optimización de imágenes. No rasteriza páginas. Preparar compara los bytes de entrada del documento de trabajo con la copia resultante; si no es más pequeña, devuelve la entrada. La vista compara una página bajo demanda. Descargar guarda un archivo nuevo; Aplicar al workspace agrega una revisión al historial, deshacible, y unifica varios archivos previa confirmación. No se admiten PDF firmados o con campos de firma. Todo es local.
+
+## Convertir
+
+PDF → PNG, JPEG, TIFF o WebP: exporta todo o páginas seleccionadas, incluyendo revisiones del editor y el orden actual. Elige 72, 150, 300, 600, 1200 DPI o un entero de 36 a 2400. PNG y TIFF son sin pérdida respecto del raster renderizado; JPEG/WebP tienen calidad ajustable. PNG pHYs, JPEG JFIF, TIFF X/YResolution y WebP EXIF almacenan la resolución física (la lectura depende de la aplicación receptora). TIFF RGB de 8 bits por canal se genera sin compresión en franjas a resolución completa. Descarga individual o ZIP.
+
+Imágenes → PDF: añade PNG, JPEG, TIFF y WebP estáticos, reordena las imágenes y genera una página por imagen. Tamaño natural según DPI del archivo o respaldo configurable, Carta, Oficio (216 × 330 mm), Legal, A4, A3, A3+ o personalizado. Ajuste, márgenes y orientación. Los píxeles no se remuestrean para ajustar el papel. JPEG sin rotación se incrusta directamente y PNG conserva sus píxeles; WebP y TIFF se decodifican a PNG. El TIFF importado admite una imagen clásica RGB/gris de 8 bits sin alfa, tiras contiguas, orientación normal, sin ICC, con compresión nula, LZW, Deflate o PackBits. TIFF multipágina, CMYK TIFF, BigTIFF, 16 bits y animaciones se rechazan. La conversión raster usa color RGB del navegador y no es una separación CMYK ni un flujo de gestión ICC de preimpresión.
+
+La salida se limita a 150 MP y 32.767 píxeles por lado por imagen, y 512 MiB por operación. Los límites reales de canvas/decodificación del navegador pueden ser menores, particularmente WebP. No se reduce DPI automáticamente. Las imágenes preparadas y el PDF quedan en memoria; descarga o aplica el PDF al workspace (confirmación si sustituye un documento abierto). Limpiar descarta la sesión y las imágenes importadas. Originales intocables.

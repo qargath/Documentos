@@ -29,7 +29,7 @@ export async function exportPages(files:DocFile[],pages:DocPage[],indices:number
   try{
     for(let i=0;i<indices.length;i++){
       const position=indices[i],entry=pages[position],file=files.find(f=>f.id===entry?.fileId)
-      if(!entry||!file)throw new Error('Falta una página del documento.')
+      if(!Number.isInteger(position)||!entry||!file)throw new Error('Falta una página del documento.')
       progress(i,indices.length,'Página '+(position+1))
       await yieldFrame()
       const bytes=entry.revision?.bytes??file.bytes
