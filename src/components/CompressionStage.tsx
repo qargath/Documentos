@@ -22,25 +22,25 @@ export function CompressionDesk({settings,onChange,busy,result,onApply}:{setting
   return <div className="space-y-4">
     <section className="space-y-2">
       <h2 className={heading}>Modo de compresión</h2>
-      {(['lossless','images'] as const).map(mode=><button key={mode} type="button" disabled={busy} aria-pressed={settings.mode===mode} onClick={()=>onChange({...settings,mode})} className={'block w-full rounded-xl border p-3 text-left text-sm '+(settings.mode===mode?'border-stamp bg-stamp/10':'border-line bg-well')}>
-        <span className="block font-medium">{mode==='lossless'?'Sin pérdida':'Optimizar imágenes'}</span>
-        <span className="mt-1 block text-xs text-muted">{mode==='lossless'?'Conserva los datos de los flujos.':'Puede reducir detalle y cambiar la compresión de las imágenes RGB compatibles.'}</span>
+      {(['lossless','images','raster'] as const).map(mode=><button key={mode} type="button" disabled={busy} aria-pressed={settings.mode===mode} onClick={()=>onChange({...settings,mode,dpi:mode==='raster'&&!settings.dpi?300:settings.dpi})} className={'block w-full rounded-xl border p-3 text-left text-sm '+(settings.mode===mode?'border-stamp bg-stamp/10':'border-line bg-well')}>
+        <span className="block font-medium">{mode==='lossless'?'Sin pérdida':mode==='images'?'Optimizar imágenes':'Rasterizar páginas · intensiva'}</span>
+        <span className="mt-1 block text-xs text-muted">{mode==='lossless'?'Conserva los datos de los flujos.':mode==='images'?'Comprime imágenes compatibles; conserva texto y vectores.':'Convierte cada página visible en JPEG RGB. Pierde texto seleccionable y edición de objetos.'}</span>
       </button>)}
     </section>
-    {settings.mode==='images'&&<section className="space-y-3">
+    {settings.mode!=='lossless'&&<section className="space-y-3">
       <h2 className={heading}>Perfiles</h2>
       <div className="grid grid-cols-2 gap-2">
-        {profiles.map(p=><button type="button" key={p.dpi} disabled={busy} aria-pressed={settings.dpi===p.dpi&&settings.quality===p.quality} onClick={()=>onChange({mode:'images',dpi:p.dpi,quality:p.quality})} className={'rounded-lg border px-2 py-2 text-xs '+(settings.dpi===p.dpi&&settings.quality===p.quality?'border-stamp bg-stamp/10 text-stamp':'border-line bg-well')}>{p.label}</button>)}
+        {profiles.map(p=><button type="button" key={p.dpi} disabled={busy} aria-pressed={settings.dpi===p.dpi&&settings.quality===p.quality} onClick={()=>onChange({...settings,dpi:p.dpi,quality:p.quality})} className={'rounded-lg border px-2 py-2 text-xs '+(settings.dpi===p.dpi&&settings.quality===p.quality?'border-stamp bg-stamp/10 text-stamp':'border-line bg-well')}>{p.label}</button>)}
       </div>
       <label className="block text-xs text-muted">Resolución objetivo
         <select className="mt-1 w-full rounded-lg border border-line bg-well px-2 py-2 text-sm text-ink" disabled={busy} value={settings.dpi} onChange={e=>onChange({...settings,dpi:Number(e.target.value)})}>
-          {[0,72,96,150,300,600,1200].map(n=><option key={n} value={n}>{n?n+' DPI':'Conservar dimensiones'}</option>)}
+          {(settings.mode==='raster'?[72,96,150,300,600,1200]:[0,72,96,150,300,600,1200]).map(n=><option key={n} value={n}>{n?n+' DPI':'Conservar dimensiones'}</option>)}
         </select>
       </label>
-      <label className="block text-xs text-muted">Calidad JPEG <span className="float-right font-medium text-ink">{Math.round(settings.quality*100)}%</span>
+      <label className="block text-xs text-muted">Calidad JPEG (no es porcentaje de ahorro) <span className="float-right font-medium text-ink">{Math.round(settings.quality*100)}%</span>
         <input className="mt-2 w-full accent-stamp" type="range" min="10" max="100" step="1" disabled={busy} value={Math.round(settings.quality*100)} onChange={e=>onChange({...settings,quality:Number(e.target.value)/100})}/>
       </label>
-      <p className="text-xs text-muted">No se amplían imágenes. Se considera el mayor tamaño de colocación de cada imagen reutilizada. Las imágenes con máscaras, perfiles de color u otras estructuras no compatibles quedan intactas.</p>
+      {settings.mode==='raster'?<p className="rounded-lg border border-note-line bg-note-bg p-3 text-xs text-note">Solo para copias visuales: convierte texto, vectores e imágenes a una sola imagen por página. Para documentos ilustrados, prueba 150 o 300 DPI antes de bajar a 72 DPI.</p>:<p className="text-xs text-muted">No se amplían imágenes. Se considera el mayor tamaño de colocación de cada imagen reutilizada. Las imágenes con máscaras, perfiles de color u otras estructuras no compatibles quedan intactas.</p>}
     </section>}
     <section className="border-t border-line pt-3">
       <h2 className={heading}>Copia de trabajo</h2>
@@ -79,20 +79,20 @@ function useComparePage(bytes:Uint8Array|null,page:number){
   },[bytes,page])
   return {url:bytes&&shot?.source===bytes&&shot.page===page?shot.url:null,error:bytes&&failure?.source===bytes&&failure.page===page?failure.message:null}
 }
-export function CompressionStage({result,busy,pageCount,sourceSize}:{result:CompressionBundle|null;busy:boolean;pageCount:number;sourceSize:number}){
+export function CompressionStage({result,busy,pageCount,sourceSize,progress}:{result:CompressionBundle|null;busy:boolean;pageCount:number;sourceSize:number;progress:string}){
   const [page,setPage]=useState(0)
   const current=Math.min(page,Math.max(0,pageCount-1))
   const before=useComparePage(result?.source??null,current)
   const after=useComparePage(result?.bytes??null,current)
   const saving=result?100*(result.before-result.after)/result.before:0
   return <section className="space-y-5">
-    <header><h1 className="font-display text-3xl text-ink">Comprimir PDF</h1><p className="mt-1 text-sm text-muted">Reduce el peso sin rasterizar las páginas. Elige un perfil y prepara una copia.</p></header>
+    <header><h1 className="font-display text-3xl text-ink">Comprimir PDF</h1><p className="mt-1 text-sm text-muted">Elige un modo y un perfil para reducir el peso de una copia.</p></header>
     <div className="grid grid-cols-3 gap-3">
       {[['Antes',result?size(result.before):size(sourceSize)+' aprox.'],['Después',result?size(result.after):'—'],['Ahorro',result?saving.toFixed(1)+'%':'—']].map(([label,value])=><div key={label} className="rounded-2xl border border-line bg-card p-4"><p className={heading}>{label}</p><p className="mt-2 font-display text-2xl tabular-nums">{value}</p></div>)}
     </div>
-    {busy?<p role="status" className="rounded-2xl border border-line bg-well p-5 text-sm text-muted">Comprimiendo localmente…</p>:result?<div className="space-y-3">
+    {busy?<p role="status" className="rounded-2xl border border-line bg-well p-5 text-sm text-muted">Comprimiendo localmente… {progress}</p>:result?<div className="space-y-3">
       <div className="h-2 overflow-hidden rounded-full bg-line"><div className="h-full bg-stamp" style={{width:100-saving+'%'}}/></div>
-      <p className="text-sm text-muted">{result.streams} flujos optimizados sin pérdida · {result.images} imágenes optimizadas · {result.skipped} imágenes omitidas o sin ahorro.</p>
+      <p className="text-sm text-muted">{result.rasterized?result.rasterized+' páginas rasterizadas':result.streams+' flujos optimizados sin pérdida · '+result.images+' imágenes optimizadas · '+result.skipped+' imágenes omitidas o sin ahorro.'}</p>
       {result.note&&<p className="rounded-xl border border-note-line bg-note-bg p-3 text-sm text-note">{result.note}</p>}
       <div className="flex items-center justify-between">
         <h2 className="font-display text-xl">Comparar páginas</h2>

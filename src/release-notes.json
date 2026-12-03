@@ -1,5 +1,17 @@
 [
   {
+    "version": "0.2.16",
+    "date": "2026-12-03",
+    "title": "Compresión intensiva y diagnóstico de imágenes",
+    "added": [
+      "Modo Rasterizar páginas, con confirmación explícita, DPI y calidad JPEG, progreso por página y conservación del tamaño visible."
+    ],
+    "fixed": [
+      "Optimización nativa recorre Form XObjects anidados y ya no rechaza documentos por etiquetas de accesibilidad. Agrupa colocaciones repetidas y distingue causas de omisión.",
+      "Si no se optimizan imágenes, se informa que los ajustes JPEG y DPI no se aplicaron."
+    ]
+  },
+  {
     "version": "0.2.15",
     "date": "2026-12-02",
     "title": "Convertir PDF e imágenes",

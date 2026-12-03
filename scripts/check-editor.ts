@@ -348,3 +348,21 @@ assert.ok(rgbAfter.objects.every(o=>o.type===3&&o.pixels?.[0]===32&&o.pixels?.[1
 assert.deepEqual(rgbAfter.objects.map(o=>o.bounds),rgbBefore.objects.map(o=>o.bounds))
 assert.deepEqual(rgbPdf,rgbOriginal)
 console.log('compresión de imagen compartida y geometría conservada ok')
+
+
+// Form XObject nested placement: the child's 24x12 matrix is scaled twice
+// by the outer form's placement. Tagged structure alone must not block it.
+const nestedDoc=await PDFDocument.create()
+const nestedPage=nestedDoc.addPage([400,300])
+const nestedRaw=rgbRaw.slice()
+const nestedImage=nestedDoc.context.register(nestedDoc.context.stream(nestedRaw,{Type:'XObject',Subtype:'Image',Width:128,Height:64,ColorSpace:'DeviceRGB',BitsPerComponent:8}))
+const nestedForm=nestedDoc.context.register(nestedDoc.context.stream('q 24 0 0 12 0 0 cm /Im Do Q',{Type:'XObject',Subtype:'Form',BBox:[0,0,24,12],Resources:{XObject:{Im:nestedImage}}}))
+nestedPage.node.set(PDFName.of('Resources'),nestedDoc.context.obj({XObject:{Fm:nestedForm}}))
+nestedPage.node.set(PDFName.of('Contents'),nestedDoc.context.register(nestedDoc.context.stream('q 2 0 0 2 20 20 cm /Fm Do Q')))
+const nestedPdf=await nestedDoc.save({useObjectStreams:false,updateFieldAppearances:false})
+const nestedPlacement=placements(engine,nestedPdf,new Set([nestedRaw.length]))
+assert.ok(nestedPlacement)
+assert.equal(nestedPlacement.length,1)
+assert.ok(Math.abs(nestedPlacement[0].widthPt-48)<.01)
+assert.ok(Math.abs(nestedPlacement[0].heightPt-24)<.01)
+console.log('compresión: colocación dentro de formulario gráfico ok')

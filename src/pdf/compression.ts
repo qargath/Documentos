@@ -144,6 +144,6 @@ export async function compressPdf(bytes:Uint8Array,settings:CompressionSettings,
     const a=doc.getPage(i),b=reopened.getPage(i)
     if(a.getWidth()!==b.getWidth()||a.getHeight()!==b.getHeight()||a.getRotation().angle!==b.getRotation().angle)throw new Error('La compresión cambió la geometría de una página.')
   }
-  if(output.length>=bytes.length)return {bytes:new Uint8Array(bytes),before:bytes.length,after:bytes.length,streams:0,images:0,skipped,note:[note,'No se obtuvo una copia más pequeña. Se conserva la entrada.'].filter(Boolean).join(' ')}
+  if(output.length>=bytes.length)return {bytes:new Uint8Array(bytes),before:bytes.length,after:bytes.length,streams:0,images:0,skipped:skipped+images,note:[note,'No se obtuvo una copia más pequeña. Se conserva la entrada.'].filter(Boolean).join(' ')}
   return {bytes:output,before:bytes.length,after:output.length,streams,images,skipped,note}
 }

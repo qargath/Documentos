@@ -4,6 +4,7 @@ import { exportPages, imagesToPdf, imageAccept, imageFormat, type ImageSource, t
 import { defaultExport, defaultImport, validDpi, MAX_OUTPUT } from './pdf/conversion-layout'
 import { CompressionDesk, CompressionStage, defaultCompression, type CompressionBundle } from './components/CompressionStage'
 import { validateCompressionSource, type CompressionResult } from './pdf/compression'
+import { compressRaster } from './pdf/compression-raster'
 import { EditStage, EditDesk } from './components/EditStage'
 import { useEditInspection } from './hooks/useEditInspection'
 import { DetailsPanel } from './components/DetailsPanel'
@@ -68,6 +69,7 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
   const conversionLock=useRef(false)
   const [compressionSettings,setCompressionSettings]=useState(defaultCompression)
   const [compressionResult,setCompressionResult]=useState<CompressionBundle|null>(null)
+  const [compressionProgress,setCompressionProgress]=useState('')
   const compressionWorker=useRef<Worker|null>(null)
   useEffect(()=>()=>compressionWorker.current?.terminate(),[])
   const [cutAfter, setCutAfter] = useState<string[]>([])
@@ -360,8 +362,10 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
 
   async function prepareCompression(){
     if(editBusyRef.current||state.phase!=='idle'||!state.pages.length||compressionWorker.current)return
+    if(compressionSettings.mode==='raster'&&!window.confirm('Rasterizar páginas convierte todo el contenido visible en imágenes RGB. La copia perderá texto seleccionable, objetos editables, enlaces y formularios. El original permanece intacto. ¿Continuar?'))return
     const files=filesRef.current,pages=pagesRef.current
     editBusyRef.current=true
+    setCompressionProgress('')
     setCompressionResult(null)
     dispatch({type:'start',phase:'building'})
     let worker:Worker|undefined
@@ -370,20 +374,25 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
       const file=files[0]
       const same=files.length===1&&file&&pages.every((p,i)=>p.fileId===file.id&&p.sourceIndex===i)&&pages.length===await readPageCount(file.bytes)
       const source=same?await materializeRevisions(file.bytes,pages):await mergePdfs(files,pages)
-      const w=new Worker(new URL('./pdf/compression.worker.ts',import.meta.url),{type:'module'})
-      worker=w
-      compressionWorker.current=w
-      const result=await new Promise<CompressionResult>((resolve,reject)=>{
-        w.onmessage=(e:MessageEvent<{result?:CompressionResult;error?:string}>)=>e.data.result?resolve(e.data.result):reject(new Error(e.data.error??'No se pudo comprimir el PDF.'))
-        w.onerror=e=>reject(new Error(e.message||'El motor de compresión no pudo iniciarse.'))
-        w.onmessageerror=()=>reject(new Error('Respuesta de compresión inválida.'))
-        w.postMessage({bytes:source,settings:compressionSettings})
-      })
+      let result:CompressionResult
+      if(compressionSettings.mode==='raster'){
+        result=await compressRaster(source,compressionSettings,(done,total)=>setCompressionProgress(done+' de '+total+' páginas'))
+      }else{
+        const w=new Worker(new URL('./pdf/compression.worker.ts',import.meta.url),{type:'module'})
+        worker=w
+        compressionWorker.current=w
+        result=await new Promise<CompressionResult>((resolve,reject)=>{
+          w.onmessage=(e:MessageEvent<{result?:CompressionResult;error?:string}>)=>e.data.result?resolve(e.data.result):reject(new Error(e.data.error??'No se pudo comprimir el PDF.'))
+          w.onerror=e=>reject(new Error(e.message||'El motor de compresión no pudo iniciarse.'))
+          w.onmessageerror=()=>reject(new Error('Respuesta de compresión inválida.'))
+          w.postMessage({bytes:source,settings:compressionSettings})
+        })
+      }
       if(filesRef.current!==files||pagesRef.current!==pages)throw new Error('El documento cambió durante la compresión.')
       setCompressionResult({...result,source,signature:compressionKey})
       dispatch({type:'idle'})
     }catch(e){dispatch({type:'fail',message:e instanceof Error?e.message:String(e)})}
-    finally{worker?.terminate();compressionWorker.current=null;editBusyRef.current=false}
+    finally{worker?.terminate();compressionWorker.current=null;editBusyRef.current=false;setCompressionProgress('')}
   }
 
   function downloadCompression(){
@@ -902,7 +911,7 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
             }
           />
         ) : compressing ? (
-          <CompressionStage result={compressed} busy={state.phase==='building'} pageCount={state.pages.length} sourceSize={state.files.reduce((n,file)=>n+file.bytes.length,0)}/>
+          <CompressionStage result={compressed} progress={compressionProgress} busy={state.phase==='building'} pageCount={state.pages.length} sourceSize={state.files.reduce((n,file)=>n+file.bytes.length,0)}/>
         ) : editing ? (
           <EditStage model={inspection} pageCount={state.pages.length} busy={editBusy} />
         ) : merging ? (
