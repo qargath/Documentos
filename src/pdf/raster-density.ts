@@ -55,6 +55,10 @@ function exifDensity(dpi:number){
   for(const p of [50,58]){v.setUint32(p,dpi,true);v.setUint32(p+4,1,true)}
   return b
 }
+export function assertStaticRaster(bytes:Uint8Array,format:RasterFormat){
+  if(format==='png'&&pngChunks(bytes).some(c=>c.kind==='acTL'))throw new Error('PNG animado no compatible.')
+  if(format==='webp'&&webpChunks(bytes).some(c=>c.kind==='ANIM'||c.kind==='ANMF'))throw new Error('WebP animado no compatible.')
+}
 export function readRasterMetadata(bytes:Uint8Array,format:RasterFormat):{density?:Density;orientation:number}{
   let density:Density|undefined,orientation=1
   try{

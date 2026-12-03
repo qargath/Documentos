@@ -1,4 +1,5 @@
-export function zipStore(files: { name: string; bytes: Uint8Array }[]): Uint8Array {
+function zipParts(files: { name: string; bytes: Uint8Array }[]) {
+  if(files.length>65535)throw new Error('El ZIP supera el límite de archivos.')
   const locals: Uint8Array[] = []
   const centrals: Uint8Array[] = []
   let offset = 0
@@ -6,7 +7,8 @@ export function zipStore(files: { name: string; bytes: Uint8Array }[]): Uint8Arr
   for (const file of files) {
     const name = new TextEncoder().encode(safeName(file.name))
     const crc = crc32(file.bytes)
-    const local = new Uint8Array(30 + name.length + file.bytes.length)
+    if(name.length>65535||offset+30+name.length+file.bytes.length>0xffffffff)throw new Error('El ZIP supera el límite del formato clásico.')
+    const local = new Uint8Array(30 + name.length)
     const view = new DataView(local.buffer)
     view.setUint32(0, 0x04034b50, true)
     view.setUint16(4, 20, true)
@@ -20,8 +22,7 @@ export function zipStore(files: { name: string; bytes: Uint8Array }[]): Uint8Arr
     view.setUint16(26, name.length, true)
     view.setUint16(28, 0, true)
     local.set(name, 30)
-    local.set(file.bytes, 30 + name.length)
-    locals.push(local)
+    locals.push(local,file.bytes)
 
     const central = new Uint8Array(46 + name.length)
     const directory = new DataView(central.buffer)
@@ -44,7 +45,7 @@ export function zipStore(files: { name: string; bytes: Uint8Array }[]): Uint8Arr
     directory.setUint32(42, offset, true)
     central.set(name, 46)
     centrals.push(central)
-    offset += local.length
+    offset += local.length+file.bytes.length
   }
 
   const directorySize = centrals.reduce((sum, entry) => sum + entry.length, 0)
@@ -59,10 +60,20 @@ export function zipStore(files: { name: string; bytes: Uint8Array }[]): Uint8Arr
   ending.setUint32(16, offset, true)
   ending.setUint16(20, 0, true)
 
-  const total = offset + directorySize + end.length
+  const total=offset+directorySize+end.length
+  if(total>0xffffffff)throw new Error('El ZIP supera el límite del formato clásico.')
+  return {parts:[...locals,...centrals,end],total}
+}
+
+export function zipBlob(files:{name:string;bytes:Uint8Array}[]):Blob{
+  return new Blob(zipParts(files).parts.map(p=>p.buffer instanceof ArrayBuffer?p as Uint8Array<ArrayBuffer>:new Uint8Array(p)),{type:'application/zip'})
+}
+
+export function zipStore(files:{name:string;bytes:Uint8Array}[]):Uint8Array{
+  const {parts,total}=zipParts(files)
   const archive = new Uint8Array(total)
   let cursor = 0
-  for (const chunk of [...locals, ...centrals, end]) {
+  for (const chunk of parts) {
     archive.set(chunk, cursor)
     cursor += chunk.length
   }
@@ -74,11 +85,9 @@ function safeName(name: string) {
   return cleaned || 'parte.pdf'
 }
 
+const crcTable=Uint32Array.from({length:256},(_,i)=>{let crc=i;for(let bit=0;bit<8;bit++)crc=(crc>>>1)^(crc&1?0xedb88320:0);return crc>>>0})
 function crc32(bytes: Uint8Array) {
   let crc = 0xffffffff
-  for (const byte of bytes) {
-    crc ^= byte
-    for (let bit = 0; bit < 8; bit += 1) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0)
-  }
+  for (const byte of bytes) crc=(crc>>>8)^crcTable[(crc^byte)&255]
   return (crc ^ 0xffffffff) >>> 0
 }

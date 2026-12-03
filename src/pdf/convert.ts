@@ -1,8 +1,8 @@
-import {PDFDocument} from 'pdf-lib'
+import {PDFDocument,type PDFImage} from 'pdf-lib'
 import type {DocFile,DocPage} from '../document'
 import {loadPdf} from './thumbs'
 import {createTiffWriter,decodeTiff} from './tiff'
-import {readRasterMetadata,writeRasterDensity} from './raster-density'
+import {assertStaticRaster,readRasterMetadata,writeRasterDensity} from './raster-density'
 import {imageLayout,rasterDimensions,validDpi,MAX_OUTPUT,MAX_PIXELS,type ExportSettings,type ImportSettings,type RasterFormat} from './conversion-layout'
 export type ConvertedFile={name:string;bytes:Uint8Array;mime:string;width?:number;height?:number;page?:number}
 export type ImageSource={id:string;file:File}
@@ -81,8 +81,9 @@ export async function imagesToPdf(images:ImageSource[],settings:ImportSettings,p
     progress(i,images.length,file.name);await yieldFrame()
     const bytes=new Uint8Array(await file.arrayBuffer()),meta=readRasterMetadata(bytes,format)
     let density=meta.density
-    let image
+    let image:PDFImage
     try{
+      assertStaticRaster(bytes,format)
       // Preserve original compressed JPEG and PNG pixel data when orientation permits.
       if(format==='jpeg'&&meta.orientation===1)image=await pdf.embedJpg(bytes)
       else if(format==='png'&&meta.orientation===1)image=await pdf.embedPng(bytes)

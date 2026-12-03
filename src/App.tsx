@@ -1,4 +1,7 @@
 import { useEffect, useReducer, useRef, useState, type PointerEvent } from 'react'
+import { ConversionDesk, ConversionStage, type ConversionMode, type ConversionBundle, type ConversionProgress } from './components/ConversionStage'
+import { exportPages, imagesToPdf, imageAccept, imageFormat, type ImageSource, type ConvertedFile } from './pdf/convert'
+import { defaultExport, defaultImport, validDpi, MAX_OUTPUT } from './pdf/conversion-layout'
 import { CompressionDesk, CompressionStage, defaultCompression, type CompressionBundle } from './components/CompressionStage'
 import { validateCompressionSource, type CompressionResult } from './pdf/compression'
 import { EditStage, EditDesk } from './components/EditStage'
@@ -25,7 +28,7 @@ import { materializeRevisions } from './pdf/page-cache'
 import { EncryptedPdfError, extractGroups, readPageCount } from './pdf/reorder'
 import { createSamplePdf } from './pdf/sample'
 import { describeSplit, splitParts, summarizeParts } from './split'
-import { zipStore } from './zip'
+import { zipStore, zipBlob } from './zip'
 
 export default function App() {
   const [session,setSession]=useState<{id:number;tool:ToolId}>({id:0,tool:'ordenar'})
@@ -56,6 +59,13 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
   const stayingCount = state.pages.length - state.selectedIds.length
   const [tool, setTool] = useState<ToolId>(initialTool)
   const [notesOpen, setNotesOpen] = useState(false)
+  const [conversionMode,setConversionMode]=useState<ConversionMode>('pdf-images')
+  const [exportSettings,setExportSettings]=useState(defaultExport)
+  const [importSettings,setImportSettings]=useState(defaultImport)
+  const [conversionImages,setConversionImages]=useState<ImageSource[]>([])
+  const [conversionResult,setConversionResult]=useState<ConversionBundle|null>(null)
+  const [conversionProgress,setConversionProgress]=useState<ConversionProgress|null>(null)
+  const conversionLock=useRef(false)
   const [compressionSettings,setCompressionSettings]=useState(defaultCompression)
   const [compressionResult,setCompressionResult]=useState<CompressionBundle|null>(null)
   const compressionWorker=useRef<Worker|null>(null)
@@ -99,13 +109,18 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
   const numbering = tool === 'numerar'
   const editing = tool === 'editar'
   const compressing=tool==='comprimir'
+  const converting=tool==='convertir'
+  const conversionIndices=state.pages.flatMap((p,i)=>exportSettings.scope==='all'||state.selectedIds.includes(p.id)?[i]:[])
+  const conversionKey=conversionMode==='pdf-images'?JSON.stringify([conversionMode,signature,exportSettings,conversionIndices]):JSON.stringify([conversionMode,conversionImages.map(i=>i.id),importSettings])
+  const converted=conversionResult?.key===conversionKey?conversionResult:null
+  const conversionReady=conversionMode==='pdf-images'?conversionIndices.length>0&&validDpi(exportSettings.dpi):conversionImages.length>0&&validDpi(importSettings.dpi)&&Number.isFinite(importSettings.margin)&&importSettings.margin>=0&&importSettings.margin<=100&&(importSettings.paper!=='custom'||[importSettings.width,importSettings.height].every(n=>Number.isFinite(n)&&n>=10&&n<=5080))
   const compressionKey=signature+'#'+JSON.stringify(compressionSettings)
   const compressed=compressionResult?.signature===compressionKey?compressionResult:null
-  const thumbSources = editing || compressing || notesOpen ? [] : [...state.files,...state.pages.flatMap(page=>page.revision?[{id:page.revision.id,bytes:page.revision.bytes}]:[])]
+  const thumbSources = editing || compressing || converting || notesOpen ? [] : [...state.files,...state.pages.flatMap(page=>page.revision?[{id:page.revision.id,bytes:page.revision.bytes}]:[])]
   const docThumbs = useMergeThumbs(thumbSources)
-  const resultThumbs = useThumbs(editing || compressing || notesOpen ? null : state.result?.bytes ?? null)
+  const resultThumbs = useThumbs(editing || compressing || converting || notesOpen ? null : state.result?.bytes ?? null)
   const inspection = useEditInspection(state.files, state.pages, editing && !notesOpen, commitObjectEdit)
-  const editBusy = inspection.drafting || inspection.mutating || ((editing||compressing) && state.phase !== 'idle')
+  const editBusy = inspection.drafting || inspection.mutating || conversionLock.current || ((editing||compressing||converting) && state.phase !== 'idle')
   const editBusyRef = useRef(false)
   editBusyRef.current = editBusy
   const numberFromPage = Math.min(Math.max(1, numberFrom), Math.max(state.pages.length, 1))
@@ -218,6 +233,7 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
       setSplitResult(null)
       setExtractResult(null)
       setCompressionResult(null)
+      setConversionResult(null)
       resetNumbering()
     } catch (error) {
       console.error(error)
@@ -230,7 +246,16 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
   }
 
   async function onFiles(files: File[]) {
-    if (editBusyRef.current) return
+    if (editBusyRef.current||conversionLock.current) return
+    if(toolRef.current==='convertir'&&conversionMode==='images-pdf'){
+      if(!files.length)return
+      if(files.some(file=>!imageFormat(file)||file.size===0||file.size>MAX_OUTPUT)){dispatch({type:'fail',message:'Importa únicamente PNG, JPEG, TIFF o WebP válidos de hasta 512 MiB.'});return}
+      if(conversionImages.reduce((n,i)=>n+i.file.size,0)+files.reduce((n,file)=>n+file.size,0)>MAX_OUTPUT){dispatch({type:'fail',message:'La selección supera 512 MiB. Crea varios PDF.'});return}
+      setConversionImages(previous=>[...previous,...files.map(file=>({id:crypto.randomUUID(),file}))])
+      setConversionResult(null)
+      dispatch({type:'idle'})
+      return
+    }
     const pdfs = files.filter(isPdf)
     if (pdfs.length === 0) {
       dispatch({ type: 'fail', message: 'Suelta un archivo PDF.' })
@@ -289,6 +314,48 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
     const files = filesRef.current.map(file => file === source ? replacement : file)
     const pages = pagesRef.current.map(page => page.fileId === source.id ? {...page,fileId:id} : page)
     dispatch({type:'commit',files,pages,label,selectedIds:[]})
+  }
+
+  function changeConversionMode(mode:ConversionMode){
+    if(editBusyRef.current)return
+    setConversionMode(mode);setConversionResult(null);dispatch({type:'clear-selection'});dispatch({type:'idle'})
+  }
+  async function prepareConversion(){
+    if(editBusyRef.current||conversionLock.current||state.phase!=='idle'||!conversionReady)return
+    conversionLock.current=true;editBusyRef.current=true
+    const files=filesRef.current,pages=pagesRef.current,key=conversionKey
+    setConversionResult(null)
+    setConversionProgress({done:0,total:conversionMode==='pdf-images'?conversionIndices.length:conversionImages.length,label:'Preparando…'})
+    dispatch({type:'start',phase:'building'})
+    try{
+      const progress=(done:number,total:number,label:string)=>setConversionProgress({done,total,label})
+      const output=conversionMode==='pdf-images'
+        ?await exportPages(files,pages,conversionIndices,exportSettings,fileTitle(files[0]?.name??'documento'),progress)
+        :[await imagesToPdf(conversionImages,importSettings,progress)]
+      if(filesRef.current!==files||pagesRef.current!==pages)throw new Error('El documento cambió durante la conversión.')
+      setConversionResult({key,mode:conversionMode,files:output})
+      dispatch({type:'idle'})
+    }catch(e){dispatch({type:'fail',message:e instanceof Error?e.message:String(e)})}
+    finally{conversionLock.current=false;editBusyRef.current=false;setConversionProgress(null)}
+  }
+  function downloadConverted(file:ConvertedFile){
+    if(editBusyRef.current)return
+    saveBytes(file.bytes,file.name,file.mime)
+  }
+  function downloadConversion(){
+    if(!converted||editBusyRef.current)return
+    if(converted.files.length===1){downloadConverted(converted.files[0]);return}
+    try{saveBlob(zipBlob(converted.files),fileTitle(state.files[0]?.name??'documento')+'-imagenes.zip')}
+    catch(e){dispatch({type:'fail',message:e instanceof Error?e.message:String(e)})}
+  }
+  function applyConversion(){
+    if(editBusyRef.current||converted?.mode!=='images-pdf'||!converted.files[0])return
+    if(state.files.length&&!window.confirm('¿Usar el PDF generado como documento de trabajo? Puedes volver al anterior con Deshacer.'))return
+    const output=converted.files[0]
+    const created=makeFile(output.name,output.bytes,conversionImages.length)
+    if(state.files.length)dispatch({type:'commit',files:[created.file],pages:created.pages,label:'Convertir imágenes a PDF',selectedIds:[]})
+    else dispatch({type:'load',files:[created.file],pages:created.pages,status:'PDF creado desde imágenes.'})
+    setConversionResult(null);setConversionMode('pdf-images')
   }
 
   async function prepareCompression(){
@@ -791,19 +858,21 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
         onPointerUp={onShellPointerUp}
         onPointerCancel={cancelMarquee}
         onDragOver={(event) => {
-          if ((tool !== 'unir' && tool !== 'editar' && tool !== 'comprimir') || editBusy || ![...event.dataTransfer.types].includes('Files')) return
+          if ((tool !== 'unir' && tool !== 'editar' && tool !== 'comprimir' && tool !== 'convertir') || editBusy || ![...event.dataTransfer.types].includes('Files')) return
           event.preventDefault()
         }}
         onDrop={(event) => {
-          if ((tool !== 'unir' && tool !== 'editar' && tool !== 'comprimir') || editBusy || event.defaultPrevented) return
+          if ((tool !== 'unir' && tool !== 'editar' && tool !== 'comprimir' && tool !== 'convertir') || editBusy || event.defaultPrevented) return
           const dropped = Array.from(event.dataTransfer.files)
           if (dropped.length === 0) return
           event.preventDefault()
           void onFiles(dropped)
         }}
       >
-        {tool !== 'ordenar' && tool !== 'dividir' && tool !== 'unir' && tool !== 'extraer' && tool !== 'numerar' && tool !== 'editar' && tool !== 'comprimir' ? (
+        {tool !== 'ordenar' && tool !== 'dividir' && tool !== 'unir' && tool !== 'extraer' && tool !== 'numerar' && tool !== 'editar' && tool !== 'comprimir' && tool !== 'convertir' ? (
           <ToolSoon label={toolById(tool).label} />
+        ) : converting ? (
+          <ConversionStage mode={conversionMode} exportSettings={exportSettings} files={state.files} pages={state.pages} selectedIds={state.selectedIds} onSelect={id=>dispatch({type:'select',id,mode:'toggle'})} onSelectAll={ids=>dispatch({type:'set-selection',ids,anchorId:ids[0]??null})} images={conversionImages} onImages={images=>{setConversionImages(images);setConversionResult(null)}} onPick={()=>inputRef.current?.click()} busy={editBusy} progress={conversionProgress} result={converted} onDownload={downloadConverted}/>
         ) : state.pages.length === 0 ? (
           <DropZone
             busy={state.phase === 'loading'}
@@ -935,19 +1004,21 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
         )}
       </main>
       <DetailsPanel
-        canClearWorkspace={state.files.length>0&&state.phase==='idle'&&!inspection.mutating&&!bakingRef.current}
+        canClearWorkspace={(state.files.length>0||conversionImages.length>0)&&state.phase==='idle'&&!inspection.mutating&&!bakingRef.current}
         onClearWorkspace={()=>{
-          if(state.phase!=='idle'||inspection.mutating||bakingRef.current||!state.files.length)return
-          if((state.steps.length>1||inspection.drafting)&&!window.confirm('¿Limpiar el espacio de trabajo? Se descartarán las ediciones y el historial de esta sesión. Los originales no se modificarán.'))return
+          if(state.phase!=='idle'||inspection.mutating||bakingRef.current||(!state.files.length&&!conversionImages.length))return
+          if((state.steps.length>1||inspection.drafting||conversionImages.length>0)&&!window.confirm('¿Limpiar el espacio de trabajo? Se descartarán las ediciones y el historial de esta sesión. Los originales no se modificarán.'))return
           onClear(tool)
         }}
         tool={tool}
-        fileName={state.files.length > 1 ? `${state.files.length} archivos` : (state.files[0]?.name ?? null)}
-        pageCount={state.pages.length}
-        byteLength={state.files.reduce((total, file) => total + file.bytes.byteLength, 0)}
+        fileName={converting&&conversionMode==='images-pdf'?conversionImages.length?conversionImages.length+' imágenes':null:state.files.length > 1 ? `${state.files.length} archivos` : (state.files[0]?.name ?? null)}
+        pageCount={converting&&conversionMode==='images-pdf'?conversionImages.length:state.pages.length}
+        byteLength={converting&&conversionMode==='images-pdf'?conversionImages.reduce((n,i)=>n+i.file.size,0):state.files.reduce((total, file) => total + file.bytes.byteLength, 0)}
         status={
           state.phase === 'loading'
             ? 'Abriendo…'
+            : converting
+              ? state.phase==='building'?'Convirtiendo localmente…':converted?'La conversión está lista para descargar.':'Configura la conversión y prepara la copia.'
             : compressing
               ? state.phase==='building'?'Comprimiendo…':compressed?'La copia está lista para comparar y descargar.':'Elige un modo y prepara la copia.'
             : editing
@@ -986,7 +1057,7 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
         canRedo={canRedo && !editBusy}
         canPrepare={
           !editBusy && state.phase === 'idle' &&
-          (numbering
+          (converting ? conversionReady : numbering
             ? state.pages.length > 0 &&
               ((numberMode === 'automatico' && numberStep === 'config') ||
                 (numberMode === 'asistido' && numberStep === 'previa'))
@@ -999,7 +1070,7 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
                 : state.pages.length > 0)
         }
         canDownload={
-          !editBusy && (compressing
+          !editBusy && (converting ? !!converted : compressing
             ? !!compressed
             : numbering
             ? numberReady
@@ -1010,8 +1081,8 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
               : fresh && state.result !== null && (merging ? state.files.length > 1 : true))
         }
         preparing={state.phase === 'building'}
-        prepareLabel={splitting ? 'Preparar los PDF' : 'Preparar PDF'}
-        downloadLabel={splitting && parts.length > 1 ? 'Descargar ZIP' : 'Descargar'}
+        prepareLabel={converting?'Preparar conversión':splitting ? 'Preparar los PDF' : 'Preparar PDF'}
+        downloadLabel={(converting&&(converted?.files.length??0)>1)||(splitting&&parts.length>1)?'Descargar ZIP':'Descargar'}
         restoreLabel={manyFiles ? 'Agrupar otra vez por archivo' : 'Restaurar orden original'}
         mergeFiles={state.files.map((file) => ({
           id: file.id,
@@ -1034,10 +1105,11 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
         historyLocked={editBusy || state.phase !== 'idle'}
         onGoto={(index) => { if (!editBusyRef.current && state.phase === 'idle') dispatch({ type: 'goto', index }) }}
         onPrepare={() =>
-          void (compressing ? prepareCompression() : numbering ? prepareNumber() : extracting ? prepareExtract() : splitting ? prepareSplit() : prepare())
+          void (converting ? prepareConversion() : compressing ? prepareCompression() : numbering ? prepareNumber() : extracting ? prepareExtract() : splitting ? prepareSplit() : prepare())
         }
-        onDownload={compressing ? downloadCompression : numbering ? downloadNumber : extracting ? downloadExtract : splitting ? downloadSplit : download}
+        onDownload={converting ? downloadConversion : compressing ? downloadCompression : numbering ? downloadNumber : extracting ? downloadExtract : splitting ? downloadSplit : download}
         editDesk={<EditDesk model={inspection} busy={editBusy} />}
+        conversionDesk={<ConversionDesk mode={conversionMode} setMode={changeConversionMode} exportSettings={exportSettings} setExport={s=>{setExportSettings(s);setConversionResult(null)}} importSettings={importSettings} setImport={s=>{setImportSettings(s);setConversionResult(null)}} busy={editBusy} result={converted} onApply={applyConversion}/>}
         compressionDesk={<CompressionDesk settings={compressionSettings} onChange={settings=>{setCompressionSettings(settings);setCompressionResult(null)}} busy={editBusy} result={compressed} onApply={applyCompression}/>}
         numberDesk={
           numbering && numberMode === 'asistido' && numberStep === 'insercion' ? (
@@ -1066,8 +1138,8 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
       <input
         ref={inputRef}
         type="file"
-        accept="application/pdf,.pdf"
-        multiple={tool === 'unir'}
+        accept={converting&&conversionMode==='images-pdf'?imageAccept:'application/pdf,.pdf'}
+        multiple={tool === 'unir'||(converting&&conversionMode==='images-pdf')}
         className="sr-only"
         onChange={(event) => {
           const files = event.target.files ? Array.from(event.target.files) : []
@@ -1305,8 +1377,11 @@ function splitKey(pages: DocPage[], cuts: string[]) {
   return `${docSignature(pages)}|${[...cuts].sort().join('.')}`
 }
 
-function saveBytes(bytes: Uint8Array, name: string) {
-  const blob = new Blob([bufferOf(bytes)], { type: name.endsWith('.zip') ? 'application/zip' : 'application/pdf' })
+function saveBytes(bytes: Uint8Array, name: string, mime=name.endsWith('.zip')?'application/zip':'application/pdf') {
+  saveBlob(new Blob([bytes.buffer instanceof ArrayBuffer?bytes as Uint8Array<ArrayBuffer>:new Uint8Array(bytes)],{type:mime}),name)
+}
+
+function saveBlob(blob:Blob,name:string){
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
@@ -1341,8 +1416,3 @@ function pageBoxes(pages: { id: string }[]) {
   })
 }
 
-function bufferOf(bytes: Uint8Array) {
-  const copy = new Uint8Array(bytes.byteLength)
-  copy.set(bytes)
-  return copy.buffer
-}
