@@ -28,8 +28,8 @@ async function encode(image:ImageCandidate,width:number,height:number,quality:nu
     const ctx=target.getContext('2d',{alpha:false})
     if(!ctx)return null
     if(image.filter==='jpeg'){
-      bitmap=await createImageBitmap(new Blob([new Uint8Array(image.raw)],{type:'image/jpeg'}),{imageOrientation:'none',colorSpaceConversion:'none'})
-      if(bitmap.width!==image.width||bitmap.height!==image.height)return null
+      bitmap=await createImageBitmap(new Blob([new Uint8Array(image.raw)],{type:'image/jpeg'}),{imageOrientation:'none',colorSpaceConversion:'none',resizeWidth:width,resizeHeight:height,resizeQuality:'high'})
+      if(bitmap.width!==width||bitmap.height!==height)return null
       ctx.imageSmoothingQuality='high'
       ctx.drawImage(bitmap,0,0,width,height)
     }else{
