@@ -1,4 +1,5 @@
 import { useEffect, useReducer, useRef, useState, type PointerEvent } from 'react'
+import { ConfirmDialog, type Confirmation, type RequestConfirmation } from './components/ConfirmDialog'
 import { ConversionDesk, ConversionStage, type ConversionMode, type ConversionBundle, type ConversionProgress } from './components/ConversionStage'
 import { exportPages, imagesToPdf, imageAccept, imageFormat, type ImageSource, type ConvertedFile } from './pdf/convert'
 import { defaultExport, defaultImport, validDpi, MAX_OUTPUT } from './pdf/conversion-layout'
@@ -38,6 +39,8 @@ export default function App() {
 
 function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolId)=>void}) {
   const [state, dispatch] = useReducer(docReducer, initialDoc)
+  const [confirmation,setConfirmation]=useState<Confirmation|null>(null)
+  const confirmationRef=useRef<{request:Confirmation;files:DocFile[];pages:DocPage[]}|null>(null)
   const pagesRef = useRef(state.pages)
   const filesRef = useRef(state.files)
   const selectedRef = useRef(state.selectedIds)
@@ -126,6 +129,20 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
   const editBusy = inspection.drafting || inspection.mutating || conversionLock.current || state.phase !== 'idle'
   const editBusyRef = useRef(false)
   editBusyRef.current = editBusy
+  const requestConfirmation:RequestConfirmation=request=>{
+    if(confirmationRef.current||editBusyRef.current)return
+    confirmationRef.current={request,files:filesRef.current,pages:pagesRef.current}
+    setConfirmation(request)
+  }
+  function decideConfirmation(confirmed:boolean){
+    const pending=confirmationRef.current
+    if(!pending)return
+    confirmationRef.current=null
+    setConfirmation(null)
+    if(!confirmed||editBusyRef.current)return
+    if(pending.files!==filesRef.current||pending.pages!==pagesRef.current){dispatch({type:'fail',message:'El documento cambió. Vuelve a solicitar la acción.'});return}
+    pending.request.onConfirm()
+  }
   const numberFromPage = Math.min(Math.max(1, numberFrom), Math.max(state.pages.length, 1))
   const numberAlignNow = numberAlign
   const numberSizeNow = numberMode === 'automatico' ? NUMBER_SIZE : numberSize
@@ -190,7 +207,7 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
     function onKey(event: KeyboardEvent) {
       const target = event.target
       if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return
-      if(editBusyRef.current)return
+      if(editBusyRef.current||confirmationRef.current)return
       if (toolRef.current === 'editar' && !notesRef.current && event.key === 'Escape') return
       if (event.key === 'Escape') {
         if (notesRef.current) {
@@ -249,7 +266,7 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
   }
 
   async function onFiles(files: File[]) {
-    if (editBusyRef.current||conversionLock.current) return
+    if (editBusyRef.current||conversionLock.current||confirmationRef.current) return
     if(toolRef.current==='convertir'&&conversionMode==='images-pdf'){
       if(!files.length)return
       if(files.some(file=>!imageFormat(file)||file.size===0||file.size>MAX_OUTPUT)){dispatch({type:'fail',message:'Importa únicamente PNG, JPEG, TIFF o WebP válidos de hasta 512 MiB.'});return}
@@ -352,9 +369,12 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
     try{saveBlob(zipBlob(converted.files),fileTitle(state.files[0]?.name??'documento')+'-imagenes.zip')}
     catch(e){dispatch({type:'fail',message:e instanceof Error?e.message:String(e)})}
   }
-  function applyConversion(){
+  function applyConversion(confirmed=false){
     if(editBusyRef.current||converted?.mode!=='images-pdf'||!converted.files[0])return
-    if(state.files.length&&!window.confirm('¿Usar el PDF generado como documento de trabajo? Puedes volver al anterior con Deshacer.'))return
+    if(state.files.length&&!confirmed){
+      requestConfirmation({title:'Usar el PDF generado',message:'El PDF creado desde imágenes sustituirá el documento de trabajo actual.',detail:'Puedes recuperar el documento anterior con Deshacer. Los originales permanecen intactos.',confirmLabel:'Aplicar PDF',onConfirm:()=>applyConversion(true)})
+      return
+    }
     const output=converted.files[0]
     const created=makeFile(output.name,output.bytes,conversionImages.length)
     if(state.files.length)dispatch({type:'commit',files:[created.file],pages:created.pages,label:'Convertir imágenes a PDF',selectedIds:[]})
@@ -362,9 +382,12 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
     setConversionResult(null);setConversionMode('pdf-images')
   }
 
-  async function prepareCompression(){
+  async function prepareCompression(confirmed=false){
     if(editBusyRef.current||state.phase!=='idle'||!state.pages.length||compressionWorker.current)return
-    if(compressionSettings.mode==='raster'&&!window.confirm('Rasterizar páginas convierte todo el contenido visible en imágenes RGB. La copia perderá texto seleccionable, objetos editables, enlaces y formularios. El original permanece intacto. ¿Continuar?'))return
+    if(compressionSettings.mode==='raster'&&!confirmed){
+      requestConfirmation({title:'Rasterizar páginas',message:'Se convertirán las '+state.pages.length+' páginas en imágenes RGB a '+compressionSettings.dpi+' DPI y calidad JPEG del '+Math.round(compressionSettings.quality*100)+'%.',detail:'La copia perderá texto seleccionable, vectores y objetos editables, enlaces y formularios. El original permanecerá intacto.',confirmLabel:'Rasterizar páginas',onConfirm:()=>void prepareCompression(true)})
+      return
+    }
     const files=filesRef.current,pages=pagesRef.current
     editBusyRef.current=true
     setCompressionProgress('')
@@ -402,9 +425,12 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
     saveBytes(compressed.bytes,fileTitle(state.files[0]?.name??'documento')+'-comprimido.pdf')
   }
 
-  function applyCompression(){
+  function applyCompression(confirmed=false){
     if(!compressed||compressed.after>=compressed.before||editBusyRef.current)return
-    if(state.files.length>1&&!window.confirm('Aplicar la copia comprimida unirá los archivos del workspace en un solo PDF. ¿Continuar?'))return
+    if(state.files.length>1&&!confirmed){
+      requestConfirmation({title:'Aplicar copia comprimida',message:'Los archivos del espacio de trabajo se unirán en un solo PDF comprimido.',detail:'Puedes deshacer esta operación. Los archivos originales permanecen intactos.',confirmLabel:'Aplicar copia',onConfirm:()=>applyCompression(true)})
+      return
+    }
     const id=crypto.randomUUID()
     const file:DocFile={id,name:state.files[0]?.name??'documento.pdf',bytes:new Uint8Array(compressed.bytes)}
     const pages=state.pages.map((page,index)=>({id:page.id,fileId:id,sourceIndex:index}))
@@ -997,10 +1023,13 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
         )}
       </main>
       <DetailsPanel
-        canClearWorkspace={(state.files.length>0||conversionImages.length>0)&&state.phase==='idle'&&!inspection.mutating&&!bakingRef.current}
+        canClearWorkspace={(state.files.length>0||conversionImages.length>0)&&!editBusy&&!bakingRef.current}
         onClearWorkspace={()=>{
-          if(state.phase!=='idle'||inspection.mutating||bakingRef.current||(!state.files.length&&!conversionImages.length))return
-          if((state.steps.length>1||inspection.drafting||conversionImages.length>0)&&!window.confirm('¿Limpiar el espacio de trabajo? Se descartarán las ediciones y el historial de esta sesión. Los originales no se modificarán.'))return
+          if(editBusyRef.current||bakingRef.current||(!state.files.length&&!conversionImages.length))return
+          if(state.steps.length>1||conversionImages.length>0){
+            requestConfirmation({title:'Limpiar espacio de trabajo',message:'Se descartarán las ediciones y el historial de esta sesión, incluidas las imágenes importadas.',detail:'Los archivos originales no se modificarán. Descarga cualquier copia que quieras conservar antes de limpiar.',confirmLabel:'Limpiar workspace',onConfirm:()=>onClear(tool)})
+            return
+          }
           onClear(tool)
         }}
         tool={tool}
@@ -1100,9 +1129,9 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
         onGoto={(index) => { if (!editBusyRef.current && state.phase === 'idle') dispatch({ type: 'goto', index }) }}
         onPrepare={() => {if(!editBusyRef.current&&state.phase==='idle')void (converting ? prepareConversion() : compressing ? prepareCompression() : numbering ? prepareNumber() : extracting ? prepareExtract() : splitting ? prepareSplit() : prepare())}}
         onDownload={converting ? downloadConversion : compressing ? downloadCompression : numbering ? downloadNumber : extracting ? downloadExtract : splitting ? downloadSplit : download}
-        editDesk={<EditDesk model={inspection} busy={editBusy} />}
-        conversionDesk={<ConversionDesk mode={conversionMode} setMode={changeConversionMode} exportSettings={exportSettings} setExport={s=>{setExportSettings(s);setConversionResult(null)}} importSettings={importSettings} setImport={s=>{setImportSettings(s);setConversionResult(null)}} busy={editBusy} result={converted} onApply={applyConversion}/>}
-        compressionDesk={<CompressionDesk settings={compressionSettings} onChange={settings=>{setCompressionSettings(settings);setCompressionResult(null)}} busy={editBusy} result={compressed} onApply={applyCompression}/>}
+        editDesk={<EditDesk model={inspection} busy={editBusy} requestConfirmation={requestConfirmation} />}
+        conversionDesk={<ConversionDesk mode={conversionMode} setMode={changeConversionMode} exportSettings={exportSettings} setExport={s=>{setExportSettings(s);setConversionResult(null)}} importSettings={importSettings} setImport={s=>{setImportSettings(s);setConversionResult(null)}} busy={editBusy} result={converted} onApply={()=>applyConversion()}/>}
+        compressionDesk={<CompressionDesk settings={compressionSettings} onChange={settings=>{setCompressionSettings(settings);setCompressionResult(null)}} busy={editBusy} result={compressed} onApply={()=>applyCompression()}/>}
         numberDesk={
           numbering && numberMode === 'asistido' && numberStep === 'insercion' ? (
             <NumberDesk
@@ -1127,6 +1156,7 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
       />
       </>
       )}
+      {confirmation&&<ConfirmDialog request={confirmation} onDecision={decideConfirmation}/>}
       <input
         ref={inputRef}
         type="file"

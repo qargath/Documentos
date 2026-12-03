@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent, type MouseEvent } from 'react'
 import { fontPermissionLabel, permitsFontEditing } from '../pdf/font-policy'
 import { InlineTextEditor } from './InlineTextEditor'
+import type {RequestConfirmation} from './ConfirmDialog'
 import { caretFromGlyphs, viewportDelta, dragMotion, toggleObjectSelection, type DragMotion } from '../pdf/edit-geometry'
 import type { VisualObject, EditInspectionModel } from '../hooks/useEditInspection'
 import { idsInside, marqueeSelection, type Rect } from '../marquee'
@@ -200,7 +201,7 @@ export function EditStage({ model, pageCount, busy }: { model: EditInspectionMod
   )
 }
 
-export function EditDesk({ model, busy }: { model: EditInspectionModel; busy: boolean }) {
+export function EditDesk({ model, busy, requestConfirmation }: { model: EditInspectionModel; busy: boolean; requestConfirmation:RequestConfirmation }) {
   const { preview, selected, selectedIndices, select, setSelection, error } = model
   return (
     <div className="space-y-4">
@@ -228,7 +229,7 @@ export function EditDesk({ model, busy }: { model: EditInspectionModel; busy: bo
 
               {selected.color && <div><dt className="text-xs text-muted">Relleno</dt><dd className="flex items-center gap-2"><span className="inline-block h-4 w-4 rounded border border-line" style={{background:selected.color}}/>{selected.color}</dd></div>}
             </dl>
-            <ObjectControls key={preview?.url+'-'+selected.index} object={selected} model={model} disabled={busy||!!preview?.protected} />
+            <ObjectControls key={preview?.url+'-'+selected.index} object={selected} model={model} disabled={busy||!!preview?.protected} requestConfirmation={requestConfirmation} />
           </div>
         ) : <p className="mt-2 text-sm text-muted">Selecciona un elemento en el lienzo o en la lista.</p>}
       </section>
@@ -265,7 +266,7 @@ export function EditDesk({ model, busy }: { model: EditInspectionModel; busy: bo
 
 
 const inputClass='w-full rounded-lg border border-line bg-well px-2 py-1.5 text-sm text-ink'
-function ObjectControls({object,model,disabled}:{object:VisualObject;model:EditInspectionModel;disabled:boolean}) {
+function ObjectControls({object,model,disabled,requestConfirmation}:{object:VisualObject;model:EditInspectionModel;disabled:boolean;requestConfirmation:RequestConfirmation}) {
   const effectiveSize=object.size===undefined?undefined:object.size*(object.matrix?Math.hypot(object.matrix[2],object.matrix[3]):1)
   const [fontSize,setFontSize]=useState(String(effectiveSize??12))
   const [fill,setFill]=useState(object.color??'#000000')
@@ -339,6 +340,6 @@ function ObjectControls({object,model,disabled}:{object:VisualObject;model:EditI
       <button type="button" className={button} disabled={locked||!validTransform} onClick={()=>void model.apply({kind:'transform',index:object.index,dx:Number(dx),dy:Number(dy),sx:Number(sx)/100,sy:Number(sy)/100,angle:Number(angle)},'Transformar objeto')}>Aplicar transformación</button>
       <p className="text-xs text-muted">Y positivo hacia arriba.</p>
     </section>
-    <button type="button" className={button+' text-stamp'} disabled={disabled||decoding} onClick={()=>{if(window.confirm('¿Eliminar este objeto de la copia de trabajo?'))void model.apply({kind:'delete',index:object.index},'Eliminar objeto')}}>Eliminar objeto</button>
+    <button type="button" className={button+' text-stamp'} disabled={disabled||decoding} onClick={()=>requestConfirmation({title:'Eliminar objeto',message:'Se eliminará el objeto seleccionado de la copia de trabajo.',detail:'Puedes recuperar el objeto con Deshacer. El PDF original no cambia.',confirmLabel:'Eliminar objeto',onConfirm:()=>void model.apply({kind:'delete',index:object.index},'Eliminar objeto')})}>Eliminar objeto</button>
   </div>
 }

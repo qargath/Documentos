@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.2.18",
+    "date": "2026-12-03",
+    "title": "Confirmaciones integradas",
+    "changed": [
+      "Modales de Document♥s con tema claro y oscuro para rasterizar, eliminar objetos, limpiar el espacio de trabajo y aplicar copias comprimidas o convertidas.",
+      "Cancelar recibe el foco inicial; Escape cancela, el fondo queda inactivo y los clics externos no confirman. El borrador de texto debe terminarse antes de limpiar el workspace."
+    ]
+  },
+  {
     "version": "0.2.17",
     "date": "2026-12-03",
     "title": "Preparación estable del PDF",
