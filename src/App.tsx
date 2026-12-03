@@ -297,14 +297,16 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
     editBusyRef.current=true
     setCompressionResult(null)
     dispatch({type:'start',phase:'building'})
+    let worker:Worker|undefined
     try{
       for(const file of files)await validateCompressionSource(file.bytes)
       const file=files[0]
       const same=files.length===1&&file&&pages.every((p,i)=>p.fileId===file.id&&p.sourceIndex===i)&&pages.length===await readPageCount(file.bytes)
       const source=same?await materializeRevisions(file.bytes,pages):await mergePdfs(files,pages)
+      const w=new Worker(new URL('./pdf/compression.worker.ts',import.meta.url),{type:'module'})
+      worker=w
+      compressionWorker.current=w
       const result=await new Promise<CompressionResult>((resolve,reject)=>{
-        const w=new Worker(new URL('./pdf/compression.worker.ts',import.meta.url),{type:'module'})
-        compressionWorker.current=w
         w.onmessage=(e:MessageEvent<{result?:CompressionResult;error?:string}>)=>e.data.result?resolve(e.data.result):reject(new Error(e.data.error??'No se pudo comprimir el PDF.'))
         w.onerror=e=>reject(new Error(e.message||'El motor de compresión no pudo iniciarse.'))
         w.onmessageerror=()=>reject(new Error('Respuesta de compresión inválida.'))
@@ -314,7 +316,7 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
       setCompressionResult({...result,source,signature:compressionKey})
       dispatch({type:'idle'})
     }catch(e){dispatch({type:'fail',message:e instanceof Error?e.message:String(e)})}
-    finally{compressionWorker.current?.terminate();compressionWorker.current=null;editBusyRef.current=false}
+    finally{worker?.terminate();compressionWorker.current=null;editBusyRef.current=false}
   }
 
   function downloadCompression(){

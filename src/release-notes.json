@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.2.14",
+    "date": "2026-12-02",
+    "title": "Corrección de compilación de Comprimir",
+    "fixed": [
+      "El worker de compresión se crea antes de la promesa y se libera mediante una referencia local tipada, evitando el error TS2339 durante la compilación."
+    ]
+  },
+  {
     "version": "0.2.13",
     "date": "2026-12-02",
     "title": "Comprimir PDF",
