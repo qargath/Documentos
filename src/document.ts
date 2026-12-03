@@ -119,6 +119,7 @@ export function docReducer(state: DocState, action: DocAction): DocState {
       return remember(state, state.files, pages, label)
     }
     case 'result':
+      if(action.signature!==docSignature(state.pages))return {...state,phase:'idle',error:'El documento cambió durante la preparación. La copia se descartó.'}
       return {
         ...state,
         phase: 'idle',

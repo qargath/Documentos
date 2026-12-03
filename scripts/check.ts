@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { PDFDocument, PDFName, PDFRawStream, PDFArray, decodePDFRawStream } from 'pdf-lib'
+import { PDFDocument, PDFName, PDFRawStream, PDFArray, PDFDict, StandardFonts, decodePDFRawStream } from 'pdf-lib'
 import { compressPdf, compressionDimensions } from '../src/pdf/compression.ts'
 import { selectedInOrder } from '../src/extract.ts'
 import { edgeSide, placeNumber, planNumbers, previewAnchor, previewSpan, spotFor } from '../src/numbering.ts'
@@ -10,6 +10,7 @@ import { describeSplit, equalCutIndexes, everyCutIndexes, splitParts } from '../
 import { initialState, maxHistoryActions, reducer, type PageItem } from '../src/state.ts'
 import { describeMerge, intactFileOrder, moveFileBlock, pagesInFileOrder } from '../src/merge.ts'
 import { mergePdfs } from '../src/pdf/merge.ts'
+import { prepareDocument } from '../src/pdf/prepare.ts'
 import { extractGroups, reorderPdf } from '../src/pdf/reorder.ts'
 import { zipStore } from '../src/zip.ts'
 
@@ -292,3 +293,25 @@ signatureDoc.catalog.set(PDFName.of('Perms'),signatureDoc.context.obj({}))
 const signedBytes=await signatureDoc.save()
 await assert.rejects(()=>compressPdf(signedBytes,{mode:'lossless',dpi:300,quality:.85}),/firmados/)
 console.log('compresión sin pérdida y dimensiones de imágenes ok')
+
+
+// First prepare must not consume the source bytes or duplicate shared resources.
+const prepareSource=await PDFDocument.create()
+const sharedFont=await prepareSource.embedFont(StandardFonts.Helvetica)
+for(let i=0;i<3;i++)prepareSource.addPage([200+i*10,300]).drawText('Página '+(i+1),{font:sharedFont,x:20,y:100})
+const prepareBytes=await prepareSource.save()
+const prepareSnapshot=prepareBytes.slice()
+const prepareFiles=[{id:'prepare',name:'prueba.pdf',bytes:prepareBytes}]
+const preparePages=[0,1,2].map(sourceIndex=>({id:'p'+sourceIndex,fileId:'prepare',sourceIndex}))
+const firstPrepared=await prepareDocument(prepareFiles,preparePages)
+assert.deepEqual(firstPrepared,prepareSnapshot)
+assert.notEqual(firstPrepared,prepareBytes)
+for(let pass=0;pass<2;pass++){
+  const result=await prepareDocument(prepareFiles,[preparePages[2],preparePages[0],preparePages[1]])
+  const parsed=await PDFDocument.load(result)
+  assert.deepEqual(parsed.getPages().map(page=>page.getWidth()),[220,200,210])
+  const fonts=parsed.context.enumerateIndirectObjects().filter(([,object])=>object instanceof PDFDict&&object.get(PDFName.of('Type'))===PDFName.of('Font'))
+  assert.equal(fonts.length,1,'Los recursos compartidos no se deben duplicar por página.')
+  assert.deepEqual(prepareBytes,prepareSnapshot)
+}
+console.log('primera preparación, original inmutable y recursos compartidos ok')

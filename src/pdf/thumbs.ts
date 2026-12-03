@@ -17,14 +17,16 @@ export async function renderThumb(
   const canvas = document.createElement('canvas')
   canvas.width = Math.ceil(viewport.width)
   canvas.height = Math.ceil(viewport.height)
-  await page.render({ canvas, viewport }).promise
-  page.cleanup()
-
-  const blob = await new Promise<Blob | null>((resolve) => {
-    canvas.toBlob(resolve, 'image/jpeg', 0.72)
-  })
-  canvas.width = 0
-  canvas.height = 0
-  if (!blob) throw new Error('No pude dibujar la página.')
-  return { url: URL.createObjectURL(blob), width: base.width, height: base.height }
+  try {
+    await page.render({ canvas, viewport }).promise
+    const blob = await new Promise<Blob | null>((resolve) => {
+      canvas.toBlob(resolve, 'image/jpeg', 0.72)
+    })
+    if (!blob) throw new Error('No pude dibujar la página.')
+    return { url: URL.createObjectURL(blob), width: base.width, height: base.height }
+  } finally {
+    canvas.width = 0
+    canvas.height = 0
+    page.cleanup()
+  }
 }

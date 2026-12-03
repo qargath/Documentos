@@ -90,7 +90,7 @@ export function DetailsPanel(props: DetailsPanelProps) {
         <div className="shrink-0">
           <h2 className="text-[11px] font-semibold tracking-[0.12em] text-gold uppercase">Archivo y flujo</h2>
           <div className="mt-1.5 inline-flex items-center gap-0.5 rounded-xl border-[1.5px] border-line bg-well px-1.5 py-1">
-        <IconButton label="Importar" svg={actionIcons.importar} disabled={false} tip="below" onClick={props.onPick} />
+        <IconButton label="Importar" svg={actionIcons.importar} disabled={props.historyLocked} tip="below" onClick={props.onPick} />
         <IconButton label="Limpiar espacio de trabajo" svg={actionIcons.limpiar} disabled={!props.canClearWorkspace} tip="below" preserveFocus onClick={props.onClearWorkspace} />
         <IconButton
           label={props.preparing ? 'Armando…' : props.prepareLabel}

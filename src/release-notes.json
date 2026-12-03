@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.2.17",
+    "date": "2026-12-03",
+    "title": "Preparación estable del PDF",
+    "fixed": [
+      "Preparar conserva la vista del workspace, arma y valida la copia en un worker y bloquea cambios concurrentes.",
+      "Se elimina el segundo render masivo automático; la copia se revisa bajo demanda página por página.",
+      "El armado copia páginas por archivo para reutilizar recursos compartidos y las miniaturas liberan cada lector al terminar."
+    ]
+  },
+  {
     "version": "0.2.16",
     "date": "2026-12-03",
     "title": "Compresión intensiva y diagnóstico de imágenes",

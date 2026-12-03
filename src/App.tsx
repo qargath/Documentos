@@ -18,7 +18,7 @@ import { SplitStage } from './components/SplitStage'
 import { docReducer, docSignature, initialDoc, type DocFile, type DocPage } from './document'
 import { selectedInOrder } from './extract'
 import { useMergeThumbs } from './hooks/useMergeThumbs'
-import { useThumbs } from './hooks/useThumbs'
+import { PreparedPreview } from './components/PreparedPreview'
 import { idsInside, marqueeSelection, type Rect } from './marquee'
 import { describeMerge, filesInOrder, groupedPages, intactFileOrder, pagesInFileOrder, sameMergePages } from './merge'
 import { NUMBER_FACE, NUMBER_SIZE, planNumbers, spotFor, NUMBER_SPOTS, type NumberBind, type NumberFace, type NumberZone } from './numbering'
@@ -70,6 +70,8 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
   const [compressionSettings,setCompressionSettings]=useState(defaultCompression)
   const [compressionResult,setCompressionResult]=useState<CompressionBundle|null>(null)
   const [compressionProgress,setCompressionProgress]=useState('')
+  const prepareWorker=useRef<Worker|null>(null)
+  useEffect(()=>()=>prepareWorker.current?.terminate(),[])
   const compressionWorker=useRef<Worker|null>(null)
   useEffect(()=>()=>compressionWorker.current?.terminate(),[])
   const [cutAfter, setCutAfter] = useState<string[]>([])
@@ -120,9 +122,8 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
   const compressed=compressionResult?.signature===compressionKey?compressionResult:null
   const thumbSources = editing || compressing || converting || notesOpen ? [] : [...state.files,...state.pages.flatMap(page=>page.revision?[{id:page.revision.id,bytes:page.revision.bytes}]:[])]
   const docThumbs = useMergeThumbs(thumbSources)
-  const resultThumbs = useThumbs(editing || compressing || converting || notesOpen ? null : state.result?.bytes ?? null)
   const inspection = useEditInspection(state.files, state.pages, editing && !notesOpen, commitObjectEdit)
-  const editBusy = inspection.drafting || inspection.mutating || conversionLock.current || ((editing||compressing||converting) && state.phase !== 'idle')
+  const editBusy = inspection.drafting || inspection.mutating || conversionLock.current || state.phase !== 'idle'
   const editBusyRef = useRef(false)
   editBusyRef.current = editBusy
   const numberFromPage = Math.min(Math.max(1, numberFrom), Math.max(state.pages.length, 1))
@@ -274,6 +275,7 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
   }
 
   function applyOrder(next: DocPage[], selectedIds: string[]) {
+    if(editBusyRef.current)return
     if (bakingRef.current || sameMergePages(pagesRef.current, next)) return
     const order = intactFileOrder(next)
     if (!order) {
@@ -411,25 +413,28 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
   }
 
   async function prepare() {
-    if (filesRef.current.length === 0 || pagesRef.current.length === 0) return
-    const pages = pagesRef.current
-    const files = filesRef.current
-    const signatureNow = docSignature(pages)
-    const editCopy = toolRef.current === 'editar'
-    dispatch({ type: 'start', phase: 'building' })
-    try {
-      const file = files[0]
-      const same = editCopy && files.length === 1 && file && pages.every((p,i)=>p.fileId===file.id&&p.sourceIndex===i) && pages.length === await readPageCount(file.bytes)
-      const bytes = same ? await materializeRevisions(file.bytes,pages) : await mergePdfs(files, pages)
-      dispatch({
-        type: 'result',
-        signature: signatureNow,
-        bytes,
-        status: 'El PDF está listo. Revísalo y descárgalo.',
+    if(editBusyRef.current||prepareWorker.current||!filesRef.current.length||!pagesRef.current.length)return
+    const pages=pagesRef.current,files=filesRef.current,signatureNow=docSignature(pages)
+    editBusyRef.current=true
+    dispatch({type:'start',phase:'building'})
+    let worker:Worker|undefined
+    try{
+      const w=new Worker(new URL('./pdf/prepare.worker.ts',import.meta.url),{type:'module'})
+      worker=w;prepareWorker.current=w
+      const bytes=await new Promise<Uint8Array>((resolve,reject)=>{
+        w.onmessage=(event:MessageEvent<{bytes?:Uint8Array;error?:string}>)=>event.data.bytes?resolve(event.data.bytes):reject(new Error(event.data.error??'No se pudo preparar la copia.'))
+        w.onerror=event=>reject(new Error(event.message||'No se pudo iniciar el motor de preparación.'))
+        w.onmessageerror=()=>reject(new Error('Respuesta inválida del motor de preparación.'))
+        // Structured clone only: never transfer the original workspace buffers.
+        w.postMessage({files,pages})
       })
-    } catch (error) {
+      if(filesRef.current!==files||pagesRef.current!==pages)throw new Error('El documento cambió durante la preparación. La copia se descartó.')
+      dispatch({type:'result',signature:signatureNow,bytes,status:'El PDF está listo. Revísalo y descárgalo.'})
+    }catch(error){
       console.error(error)
-      dispatch({ type: 'fail', message: 'No pude armar el PDF con este orden.' })
+      dispatch({type:'fail',message:error instanceof Error?error.message:'No pude armar el PDF.'})
+    }finally{
+      worker?.terminate();prepareWorker.current=null;editBusyRef.current=false
     }
   }
 
@@ -440,6 +445,7 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
   }
 
   function publishSelection(ids: string[], anchorId: string | null) {
+    if(editBusyRef.current)return
     const current = selectedRef.current
     const sameIds = current.length === ids.length && current.every((id, index) => id === ids[index])
     if (sameIds && anchorRef.current === anchorId) return
@@ -449,6 +455,7 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
   }
 
   function publishCuts(ids: string[]) {
+    if(editBusyRef.current)return
     const pages = pagesRef.current
     const lastId = pages.at(-1)?.id
     const allowed = new Set(pages.map((page) => page.id))
@@ -467,6 +474,7 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
   }
 
   function commitFiles(files: DocFile[], label: string) {
+    if(editBusyRef.current)return
     if (bakingRef.current) return
     const pages = pagesInFileOrder(files, pagesRef.current)
     const sameFiles =
@@ -505,6 +513,7 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
   }
 
   function removeFile(fileId: string) {
+    if(editBusyRef.current)return
     const file = filesRef.current.find((item) => item.id === fileId)
     if (!file) return
     const files = filesRef.current.filter((item) => item.id !== fileId)
@@ -667,6 +676,7 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
   }
 
   function chooseNumberMode(mode: NumberMode) {
+    if(editBusyRef.current)return
     setNumberMode(mode)
     setNumberStep('config')
     if (mode === 'automatico') {
@@ -680,6 +690,7 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
   }
 
   function goNumberStep(next: NumberStep) {
+    if(editBusyRef.current)return
     if (next === 'insercion') {
       const hidden = new Set(
         pagesRef.current.flatMap((page, index) => (numberExcluded.includes(page.id) ? [index] : [])),
@@ -696,6 +707,7 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
   }
 
   function toggleNumberPage(id: string) {
+    if(editBusyRef.current)return
     setNumberExcluded((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]))
   }
 
@@ -772,6 +784,7 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
   cancelMarqueeRef.current = cancelMarquee
 
   function onShellPointerDown(event: PointerEvent<HTMLDivElement>) {
+    if(editBusyRef.current)return
     if (event.button !== 0) return
     const target = event.target
     if (toolRef.current === 'unir') {
@@ -923,7 +936,7 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
             }))}
             cardWidth={cardWidth}
             selectedId={selectedFileIndex >= 0 ? (state.selectedIds[0] ?? null) : null}
-            onSelect={(id) => dispatch({ type: 'select', id, mode: 'replace' })}
+            onSelect={(id) => {if(!editBusyRef.current)dispatch({ type: 'select', id, mode: 'replace' })}}
             onReorder={reorderFiles}
           />
         ) : numbering ? (
@@ -974,41 +987,12 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
               accents={manyFiles ? state.pages.map((page) => mergeTone(fileIndex.get(page.fileId) ?? 0)) : undefined}
               cardWidth={cardWidth}
               selectedIds={state.selectedIds}
-              onSelect={(id, mode) => dispatch({ type: 'select', id, mode })}
+              onSelect={(id, mode) => {if(!editBusyRef.current)dispatch({ type: 'select', id, mode })}}
               onReorder={moveDragged}
               movable={!extracting}
             />
 
-            {!extracting && fresh && state.result ? (
-              <section className="rounded-3xl border border-line bg-card p-5">
-                <h3 className="font-display text-xl">Así quedó el archivo</h3>
-                <p className="mt-1 text-sm text-muted">
-                  Estas son las páginas del PDF nuevo, leídas otra vez desde el archivo armado.
-                </p>
-                {resultThumbs.error ? <p className="mt-3 text-sm text-stamp">{resultThumbs.error}</p> : null}
-                <ol
-                  className="mt-4 grid gap-3"
-                  style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${cardWidth}px, 1fr))` }}
-                >
-                  {resultThumbs.urls.map((url, index) => (
-                    <li key={`${state.result?.signature}-${index}`} className="rounded-xl border border-line p-2">
-                      <div className="aspect-[3/4] overflow-hidden rounded-lg bg-[#f4efe6]">
-                        {url ? (
-                          <img
-                            src={url}
-                            alt={`Lugar ${index + 1} del archivo nuevo`}
-                            className="h-full w-full object-contain"
-                          />
-                        ) : (
-                          <div className="h-full w-full animate-pulse bg-[#efe6da]" />
-                        )}
-                      </div>
-                      <p className="mt-1 text-center text-xs text-muted">Lugar {index + 1}</p>
-                    </li>
-                  ))}
-                </ol>
-              </section>
-            ) : null}
+            {!extracting && fresh && state.result ? <PreparedPreview key={state.result.signature} bytes={state.result.bytes} count={state.pages.length}/> : null}
           </section>
         )}
       </main>
@@ -1026,6 +1010,7 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
         status={
           state.phase === 'loading'
             ? 'Abriendo…'
+            : state.phase==='building'&&!converting&&!compressing?'Preparando PDF… Tu documento sigue abierto.'
             : converting
               ? state.phase==='building'?'Convirtiendo localmente…':converted?'La conversión está lista para descargar.':'Configura la conversión y prepara la copia.'
             : compressing
@@ -1108,14 +1093,12 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
         onMoveBefore={() => (merging ? moveSelectedFile(selectedFileIndex - 1) : moveSelection(beforeFirst - 1))}
         onMoveAfter={() => (merging ? moveSelectedFile(selectedFileIndex + 1) : moveSelection(beforeFirst + 1))}
         onMoveEnd={() => (merging ? moveSelectedFile(state.files.length - 1) : moveSelection(stayingCount))}
-        onUndo={() => dispatch({ type: 'undo' })}
-        onRedo={() => dispatch({ type: 'redo' })}
-        onRestore={() => dispatch({ type: 'restore' })}
+        onUndo={() => {if(!editBusyRef.current)dispatch({ type: 'undo' })}}
+        onRedo={() => {if(!editBusyRef.current)dispatch({ type: 'redo' })}}
+        onRestore={() => {if(!editBusyRef.current)dispatch({ type: 'restore' })}}
         historyLocked={editBusy || state.phase !== 'idle'}
         onGoto={(index) => { if (!editBusyRef.current && state.phase === 'idle') dispatch({ type: 'goto', index }) }}
-        onPrepare={() =>
-          void (converting ? prepareConversion() : compressing ? prepareCompression() : numbering ? prepareNumber() : extracting ? prepareExtract() : splitting ? prepareSplit() : prepare())
-        }
+        onPrepare={() => {if(!editBusyRef.current&&state.phase==='idle')void (converting ? prepareConversion() : compressing ? prepareCompression() : numbering ? prepareNumber() : extracting ? prepareExtract() : splitting ? prepareSplit() : prepare())}}
         onDownload={converting ? downloadConversion : compressing ? downloadCompression : numbering ? downloadNumber : extracting ? downloadExtract : splitting ? downloadSplit : download}
         editDesk={<EditDesk model={inspection} busy={editBusy} />}
         conversionDesk={<ConversionDesk mode={conversionMode} setMode={changeConversionMode} exportSettings={exportSettings} setExport={s=>{setExportSettings(s);setConversionResult(null)}} importSettings={importSettings} setImport={s=>{setImportSettings(s);setConversionResult(null)}} busy={editBusy} result={converted} onApply={applyConversion}/>}
