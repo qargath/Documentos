@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "check": "node --experimental-strip-types scripts/check.ts && node --experimental-strip-types scripts/check-editor.ts && node --experimental-strip-types scripts/check-convert.ts",
-    "start": "vite --open"
+    "start": "npm run build && vite preview --open"
   },
   "dependencies": {
     "@embedpdf/pdfium": "2.14.4",

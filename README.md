@@ -158,3 +158,7 @@ La salida se limita a 150 MP y 32.767 píxeles por lado por imagen, y 512 MiB po
 ### Compresión intensiva (0.2.16)
 
 La optimización de imágenes conserva objetos nativos, recorre Form XObjects ordinarios y reporta incompatibilidad, colocaciones no verificables, errores de decodificación o falta de ahorro. Los bloqueos por estructuras realmente no verificables permanecen. Calidad JPEG no equivale al porcentaje de reducción del peso. El tercer modo, **Rasterizar páginas**, exige confirmación y renderiza secuencialmente la apariencia visible de cada página a JPEG RGB en la resolución elegida. La copia conserva el tamaño visible (rotación incorporada y recorte visible), no el contenido editable, la capa textual, enlaces, anotaciones interactivas ni formularios. Si no ahorra peso, se conserva la entrada. No se altera el archivo original. Para conservar calidad de impresión, compara antes de descargar.
+
+### Arranque estable del workspace
+
+`start.bat` instala dependencias si es necesario y ejecuta `npm start`, que compila la aplicación y sirve la versión estática en localhost:4173. No usa HMR ni recarga por descubrimiento de dependencias. Para desarrollar, `npm run dev` sigue disponible. No utilices el servidor de desarrollo para sesiones de trabajo con PDF sin guardar. Preparar PDF no modifica ni desmonta el workspace; el resultado se valida en un worker y la vista de la copia se carga bajo demanda.

@@ -6,7 +6,8 @@
     "fixed": [
       "Preparar conserva la vista del workspace, arma y valida la copia en un worker y bloquea cambios concurrentes.",
       "Se elimina el segundo render masivo automático; la copia se revisa bajo demanda página por página.",
-      "El armado copia páginas por archivo para reutilizar recursos compartidos y las miniaturas liberan cada lector al terminar."
+      "El armado copia páginas por archivo para reutilizar recursos compartidos y las miniaturas liberan cada lector al terminar.",
+      "El arranque normal usa la versión compilada, sin HMR ni recargas por descubrimiento de dependencias del servidor de desarrollo."
     ]
   },
   {

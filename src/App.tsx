@@ -992,7 +992,7 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
               movable={!extracting}
             />
 
-            {!extracting && fresh && state.result ? <PreparedPreview key={state.result.signature} bytes={state.result.bytes} count={state.pages.length}/> : null}
+            {!extracting && fresh && state.result ? <PreparedPreview key={state.result.signature} bytes={state.result.bytes} count={state.pages.length} busy={editBusy}/> : null}
           </section>
         )}
       </main>
