@@ -13,7 +13,8 @@ export type EditAction =
   | { kind:'delete'; index:number }
 
 export type SelectionEdit = {kind:'selection';indices:number[];dx:number;dy:number;duplicate:boolean}
-export type EditRequest = EditAction | SelectionEdit
+export type DeleteSelectionEdit = {kind:'deleteSelection';indices:number[]}
+export type EditRequest = EditAction | SelectionEdit | DeleteSelectionEdit
 
 function ensure(ok:unknown,message:string): asserts ok {
   if(!ok) throw new Error(message)
@@ -318,6 +319,50 @@ export function editSelection(e:Engine,bytes:Uint8Array,pageIndex:number,action:
     const index=before.total+i
     verifyDuplicate(item,after.objects.find(o=>o.index===index),dx,dy)
     verifyText(item,index)
+  }
+  return output
+}
+
+// Delete the selected objects as one native transaction. Removing in reverse
+// index order prevents an earlier removal from changing later target indices.
+export function deleteSelection(e:Engine,bytes:Uint8Array,pageIndex:number,action:DeleteSelectionEdit):Uint8Array {
+  const indices=[...new Set(action.indices)].sort((a,b)=>a-b)
+  ensure(indices.length>0&&indices.length===action.indices.length&&indices.every(i=>Number.isInteger(i)&&i>=0),'Selección no válida.')
+  const selected=new Set(indices)
+  let original:ReturnType<typeof inspectLoadedPage>|undefined
+  let pageCount=0
+  const output=withDocumentPage(e,bytes,pageIndex,(doc,page)=>{
+    const info=inspectLoadedPage(e,doc,page)
+    ensure(!info.protected&&!info.imageOnly,'Esta página no admite edición.')
+    original=info;pageCount=e.FPDF_GetPageCount(doc)
+    // Validate every target before making any change. Removal does not edit
+    // or reconstruct the embedded font program.
+    for(const index of indices){
+      const item=info.objects.find(o=>o.index===index)
+      ensure(item&&[1,2,3].includes(item.type),'La selección incluye objetos no editables.')
+    }
+    for(const index of [...indices].reverse()){
+      const handle=e.FPDFPage_GetObject(page,index)
+      ensure(handle&&e.FPDFPage_RemoveObject(page,handle),'No se pudo eliminar un objeto de la selección.')
+      e.FPDFPageObj_Destroy(handle)
+    }
+    ensure(e.FPDFPage_GenerateContent(page),'No se pudo regenerar la página.')
+    return saveDocument(e,doc)
+  })
+  ensure(original,'No se pudo verificar la selección original.')
+  const before=original,after=inspectPage(e,output,pageIndex)
+  ensure(after.total===before.total-indices.length,'La cantidad de objetos cambió inesperadamente. Se descartó la eliminación.')
+  withDocumentPage(e,output,pageIndex,(doc,_page)=>ensure(e.FPDF_GetPageCount(doc)===pageCount,'La cantidad de páginas cambió.'))
+  let removed=0
+  for(const item of before.objects){
+    while(removed<indices.length&&indices[removed]<item.index)removed++
+    if(selected.has(item.index))continue
+    const index=item.index-removed
+    const retained=after.objects.find(o=>o.index===index)
+    verifyDuplicate(item,retained,0,0)
+    if(item.type===1&&item.text!==retained?.text){
+      ensure(readIsolatedText(e,bytes,pageIndex,item.index)===readIsolatedText(e,output,pageIndex,index),'Cambió el texto de un objeto no seleccionado. Se descartó la eliminación.')
+    }
   }
   return output
 }

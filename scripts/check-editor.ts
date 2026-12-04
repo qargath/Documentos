@@ -10,7 +10,7 @@ import { missingFontCharacters } from '../src/pdf/edit-fonts.ts'
 import { createInspectionEngine, inspectPage, readIsolatedText, withDocumentPage } from '../src/pdf/edit-inspection.ts'
 import { openWorkingPage, materializeRevisions, pageWorkingKey } from '../src/pdf/page-cache.ts'
 import { mergePdfs } from '../src/pdf/merge.ts'
-import { editObject, editSelection, prepareTextDraft } from '../src/pdf/edit-object.ts'
+import { editObject, editSelection, deleteSelection, prepareTextDraft } from '../src/pdf/edit-object.ts'
 
 // Regression: the editor must not depend on removed PDF.js viewport methods.
 assert.deepEqual(viewportRectangle([10,20,30,40],[1,0,0,-1,0,100],100,100),[.1,.6,.2,.2])
@@ -366,3 +366,29 @@ assert.equal(nestedPlacement.length,1)
 assert.ok(Math.abs(nestedPlacement[0].widthPt-48)<.01)
 assert.ok(Math.abs(nestedPlacement[0].heightPt-24)<.01)
 console.log('compresión: colocación dentro de formulario gráfico ok')
+
+
+// Delete non-adjacent objects in a single native transaction and verify the
+// object between them is not deleted by shifting indices.
+const deleteBefore=inspectPage(engine,withImage,0)
+const deleteTargets=[im.index,text.index]
+const deletedGroup=deleteSelection(engine,withImage,0,{kind:'deleteSelection',indices:deleteTargets})
+const deleteAfter=inspectPage(engine,deletedGroup,0)
+assert.equal(deleteAfter.total,deleteBefore.total-2)
+assert.equal(deleteAfter.objects.length,1)
+assert.equal(deleteAfter.objects[0].type,vector.type)
+assert.deepEqual(deleteAfter.objects[0].bounds,vector.bounds)
+assert.equal(deleteAfter.objects[0].color,vector.color)
+assert.deepEqual(inspectPage(engine,deletedGroup,1),inspectPage(engine,withImage,1))
+assert.equal((await PDFDocument.load(deletedGroup)).getPageCount(),2)
+const deleteSingle=deleteSelection(engine,withImage,0,{kind:'deleteSelection',indices:[vector.index]})
+assert.equal(inspectPage(engine,deleteSingle,0).total,deleteBefore.total-1)
+assert.equal(readIsolatedText(engine,deleteSingle,0,text.index),'Hola mundo')
+const blank=deleteSelection(engine,withImage,0,{kind:'deleteSelection',indices:deleteBefore.objects.map(o=>o.index)})
+assert.equal(inspectPage(engine,blank,0).total,0)
+assert.equal((await PDFDocument.load(blank)).getPageCount(),2)
+assert.throws(()=>deleteSelection(engine,withImage,0,{kind:'deleteSelection',indices:[text.index,999999]}),/no editables/)
+assert.throws(()=>deleteSelection(engine,withImage,0,{kind:'deleteSelection',indices:[text.index,text.index]}),/Selección/)
+assert.throws(()=>deleteSelection(engine,withImage,0,{kind:'deleteSelection',indices:[]}),/Selección/)
+assert.deepEqual(withImage,imageBefore)
+console.log('eliminación individual y múltiple, objetos restantes y original inmutable ok')

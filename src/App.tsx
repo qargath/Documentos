@@ -322,6 +322,14 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
     applyOrder(moveGroup(pagesRef.current, ids, activeId, overId), moving)
   }
 
+  const canDeleteObjects=!!inspection.preview&&!inspection.preview.protected&&!inspection.preview.imageOnly&&inspection.selectedIndices.length>0&&inspection.selectedIndices.every(index=>inspection.preview!.objects.some(o=>o.index===index&&[1,2,3].includes(o.type)))
+
+  function deleteSelectedObjects(){
+    if(!editing||notesOpen||editBusyRef.current||confirmationRef.current||!canDeleteObjects)return
+    const indices=[...inspection.selectedIndices]
+    void inspection.apply({kind:'deleteSelection',indices},indices.length===1?'Eliminar objeto':'Eliminar '+indices.length+' objetos')
+  }
+
   function commitObjectEdit(source: DocFile, page: DocPage, bytes: Uint8Array, label: string, isolated: boolean) {
     if (!filesRef.current.includes(source) || !pagesRef.current.includes(page)) throw new Error('La fuente de trabajo ya no está disponible.')
     if (isolated) {
@@ -952,7 +960,7 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
         ) : compressing ? (
           <CompressionStage result={compressed} progress={compressionProgress} busy={state.phase==='building'} pageCount={state.pages.length} sourceSize={state.files.reduce((n,file)=>n+file.bytes.length,0)}/>
         ) : editing ? (
-          <EditStage model={inspection} pageCount={state.pages.length} busy={editBusy} />
+          <EditStage model={inspection} pageCount={state.pages.length} busy={editBusy||!!confirmation} canDelete={canDeleteObjects} onDelete={deleteSelectedObjects}/>
         ) : merging ? (
           <FileDeck
             files={state.files.map((file) => ({
@@ -1129,7 +1137,7 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
         onGoto={(index) => { if (!editBusyRef.current && state.phase === 'idle') dispatch({ type: 'goto', index }) }}
         onPrepare={() => {if(!editBusyRef.current&&state.phase==='idle')void (converting ? prepareConversion() : compressing ? prepareCompression() : numbering ? prepareNumber() : extracting ? prepareExtract() : splitting ? prepareSplit() : prepare())}}
         onDownload={converting ? downloadConversion : compressing ? downloadCompression : numbering ? downloadNumber : extracting ? downloadExtract : splitting ? downloadSplit : download}
-        editDesk={<EditDesk model={inspection} busy={editBusy} requestConfirmation={requestConfirmation} />}
+        editDesk={<EditDesk model={inspection} busy={editBusy} />}
         conversionDesk={<ConversionDesk mode={conversionMode} setMode={changeConversionMode} exportSettings={exportSettings} setExport={s=>{setExportSettings(s);setConversionResult(null)}} importSettings={importSettings} setImport={s=>{setImportSettings(s);setConversionResult(null)}} busy={editBusy} result={converted} onApply={()=>applyConversion()}/>}
         compressionDesk={<CompressionDesk settings={compressionSettings} onChange={settings=>{setCompressionSettings(settings);setCompressionResult(null)}} busy={editBusy} result={compressed} onApply={()=>applyCompression()}/>}
         numberDesk={

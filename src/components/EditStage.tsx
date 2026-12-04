@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent, type MouseEvent } from 'react'
 import { fontPermissionLabel, permitsFontEditing } from '../pdf/font-policy'
 import { InlineTextEditor } from './InlineTextEditor'
-import type {RequestConfirmation} from './ConfirmDialog'
 import { caretFromGlyphs, viewportDelta, dragMotion, toggleObjectSelection, type DragMotion } from '../pdf/edit-geometry'
 import type { VisualObject, EditInspectionModel } from '../hooks/useEditInspection'
 import { idsInside, marqueeSelection, type Rect } from '../marquee'
@@ -11,7 +10,7 @@ const types: Record<number, string> = { 1: 'Texto', 2: 'Trazado', 3: 'Imagen', 4
 const button = 'rounded-lg border border-line bg-card px-3 py-1.5 text-sm hover:bg-raise disabled:opacity-40'
 const heading = 'text-[11px] font-semibold tracking-[0.12em] text-gold uppercase'
 
-export function EditStage({ model, pageCount, busy }: { model: EditInspectionModel; pageCount: number; busy: boolean }) {
+export function EditStage({ model, pageCount, busy, canDelete, onDelete }: { model: EditInspectionModel; pageCount: number; busy: boolean; canDelete:boolean; onDelete:()=>void }) {
   const { preview, error, loading, pageIndex, move, zoom, setZoom, selectedIndices, select, setSelection } = model
   const scroll = useRef<HTMLDivElement>(null)
   const sheet = useRef<HTMLDivElement>(null)
@@ -115,6 +114,18 @@ export function EditStage({ model, pageCount, busy }: { model: EditInspectionMod
     }
   },[])
   useEffect(()=>{if(drag.current&&drag.current.url!==preview?.url)cancelDrag();if(band.current&&band.current.url!==preview?.url)cancelBand(false)},[preview?.url])
+  useEffect(()=>{
+    function deleteKey(event:KeyboardEvent){
+      if(event.key!=='Delete'||event.repeat||event.isComposing||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey||event.defaultPrevented||busy||!canDelete||drag.current||band.current)return
+      const target=event.target
+      if(target instanceof Element&&target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"],dialog'))return
+      if(document.querySelector('dialog[open]'))return
+      event.preventDefault()
+      onDelete()
+    }
+    window.addEventListener('keydown',deleteKey)
+    return()=>window.removeEventListener('keydown',deleteKey)
+  },[busy,canDelete,onDelete])
 
   function startDrag(e:PointerEvent<HTMLButtonElement>,o:VisualObject) {
     if(busy||!preview||e.button!==0||band.current)return
@@ -161,6 +172,8 @@ export function EditStage({ model, pageCount, busy }: { model: EditInspectionMod
           <button className={button} type="button" disabled={busy || pageIndex+1 >= pageCount} onClick={() => move(pageIndex+1)} aria-label="Página siguiente"><Icon svg={actionIcons.despues}/></button>
         </div>
         <div className="flex items-center gap-2">
+          <button className={button+' inline-flex items-center gap-2 text-stamp'} type="button" disabled={busy||!canDelete} onClick={()=>{if(!drag.current&&!band.current)onDelete()}} title="Eliminar selección (Supr / DEL)" aria-label="Eliminar selección" aria-keyshortcuts="Delete"><Icon svg={actionIcons.limpiar}/><span>Eliminar{selectedIndices.length>1?' ('+selectedIndices.length+')':''}</span></button>
+          <span className="h-6 border-l border-line" aria-hidden="true"/>
           <button className={button} type="button" disabled={busy||zoom<=50} onClick={() => setZoom(z => Math.max(50,z-25))} aria-label="Reducir zoom">−</button>
           <button className={button} type="button" disabled={busy} onClick={() => setZoom(100)} title="Ajustar zoom">{zoom}%</button>
           <button className={button} type="button" disabled={busy||zoom>=250} onClick={() => setZoom(z => Math.min(250,z+25))} aria-label="Aumentar zoom">+</button>
@@ -201,7 +214,7 @@ export function EditStage({ model, pageCount, busy }: { model: EditInspectionMod
   )
 }
 
-export function EditDesk({ model, busy, requestConfirmation }: { model: EditInspectionModel; busy: boolean; requestConfirmation:RequestConfirmation }) {
+export function EditDesk({ model, busy }: { model: EditInspectionModel; busy: boolean }) {
   const { preview, selected, selectedIndices, select, setSelection, error } = model
   return (
     <div className="space-y-4">
@@ -212,7 +225,7 @@ export function EditDesk({ model, busy, requestConfirmation }: { model: EditInsp
         {selectedIndices.length>1 ? (
           <div className="mt-2 space-y-2 text-sm">
             <p className="font-medium">{selectedIndices.length} objetos seleccionados</p>
-            <p className="text-xs text-muted">Puedes moverlos o duplicarlos como conjunto. Selecciona un solo objeto para editar sus propiedades.</p>
+            <p className="text-xs text-muted">Puedes moverlos, duplicarlos o eliminarlos como conjunto. Selecciona un solo objeto para editar sus propiedades.</p>
             {preview?.objects.some(o=>selectedIndices.includes(o.index)&&(![1,2,3].includes(o.type)||(o.type===1&&o.embedded&&!permitsFontEditing(o.fontInfo))))&&<p className="text-xs text-stamp">La selección contiene objetos de solo lectura. Quítalos con Ctrl + clic antes de mover o duplicar.</p>}
             <button type="button" className={button} disabled={busy} onClick={()=>setSelection([])}>Deseleccionar</button>
           </div>
@@ -229,7 +242,7 @@ export function EditDesk({ model, busy, requestConfirmation }: { model: EditInsp
 
               {selected.color && <div><dt className="text-xs text-muted">Relleno</dt><dd className="flex items-center gap-2"><span className="inline-block h-4 w-4 rounded border border-line" style={{background:selected.color}}/>{selected.color}</dd></div>}
             </dl>
-            <ObjectControls key={preview?.url+'-'+selected.index} object={selected} model={model} disabled={busy||!!preview?.protected} requestConfirmation={requestConfirmation} />
+            <ObjectControls key={preview?.url+'-'+selected.index} object={selected} model={model} disabled={busy||!!preview?.protected} />
           </div>
         ) : <p className="mt-2 text-sm text-muted">Selecciona un elemento en el lienzo o en la lista.</p>}
       </section>
@@ -266,7 +279,7 @@ export function EditDesk({ model, busy, requestConfirmation }: { model: EditInsp
 
 
 const inputClass='w-full rounded-lg border border-line bg-well px-2 py-1.5 text-sm text-ink'
-function ObjectControls({object,model,disabled,requestConfirmation}:{object:VisualObject;model:EditInspectionModel;disabled:boolean;requestConfirmation:RequestConfirmation}) {
+function ObjectControls({object,model,disabled}:{object:VisualObject;model:EditInspectionModel;disabled:boolean}) {
   const effectiveSize=object.size===undefined?undefined:object.size*(object.matrix?Math.hypot(object.matrix[2],object.matrix[3]):1)
   const [fontSize,setFontSize]=useState(String(effectiveSize??12))
   const [fill,setFill]=useState(object.color??'#000000')
@@ -340,6 +353,5 @@ function ObjectControls({object,model,disabled,requestConfirmation}:{object:Visu
       <button type="button" className={button} disabled={locked||!validTransform} onClick={()=>void model.apply({kind:'transform',index:object.index,dx:Number(dx),dy:Number(dy),sx:Number(sx)/100,sy:Number(sy)/100,angle:Number(angle)},'Transformar objeto')}>Aplicar transformación</button>
       <p className="text-xs text-muted">Y positivo hacia arriba.</p>
     </section>
-    <button type="button" className={button+' text-stamp'} disabled={disabled||decoding} onClick={()=>requestConfirmation({title:'Eliminar objeto',message:'Se eliminará el objeto seleccionado de la copia de trabajo.',detail:'Puedes recuperar el objeto con Deshacer. El PDF original no cambia.',confirmLabel:'Eliminar objeto',onConfirm:()=>void model.apply({kind:'delete',index:object.index},'Eliminar objeto')})}>Eliminar objeto</button>
   </div>
 }

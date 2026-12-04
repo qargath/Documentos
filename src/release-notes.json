@@ -1,5 +1,17 @@
 [
   {
+    "version": "0.2.19",
+    "date": "2026-12-04",
+    "title": "Eliminar objetos en el editor",
+    "added": [
+      "Atajo Supr (DEL) y botón Eliminar en la barra superior del editor para uno o varios objetos seleccionados.",
+      "Eliminación nativa de la selección en una transacción, con validación de los objetos restantes y un único paso de historial."
+    ],
+    "changed": [
+      "La eliminación reversible ya no requiere confirmación. Supr no se intercepta en campos de texto ni durante un borrador, arrastre o modal."
+    ]
+  },
+  {
     "version": "0.2.18",
     "date": "2026-12-03",
     "title": "Confirmaciones integradas",

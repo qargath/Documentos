@@ -181,7 +181,7 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
 
   async function apply(action: EditRequest, label: string):Promise<boolean> {
     if (activePage.current !== currentId || context.current.files !== files || context.current.pages !== pages || !context.current.active || mutationLock.current || !active || !file || !current || !working || !preview || preview.protected || preview.imageOnly || sourceIndex===undefined) return false
-    const indices=action.kind==='selection'?action.indices:[action.index]
+    const indices=action.kind==='selection'||action.kind==='deleteSelection'?action.indices:[action.index]
     if (!indices.length||!indices.every(index=>preview.objects.some(o=>o.index===index && [1,2,3].includes(o.type)))) return false
     mutationLock.current=true
     setMutating(true);setEditError(null)

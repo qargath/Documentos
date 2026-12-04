@@ -384,6 +384,7 @@ function EditorShortcuts() {
       </div>
       <div>
         <p className="mb-1.5 text-[10px] font-bold tracking-[0.1em] text-quiet uppercase">Manipulación de objetos</p>
+        <Shortcut keys={['Supr / DEL']} text="Eliminar la selección" />
         <Shortcut keys={['Arrastrar']} text="Mover la selección libremente" />
         <Shortcut keys={['Mayús', 'Arrastrar']} text="Mover en un solo eje" />
         <Shortcut keys={['Alt', 'Arrastrar']} text="Duplicar la selección" />
