@@ -79,6 +79,31 @@ console.log('inspección nativa de PDF ok')
 
 const newText=editObject(engine,bytes,0,{kind:'text',index:text.index,text:'Hola mundo!'})
 assert.equal(inspectPage(engine,newText,0).objects.find(o=>o.type===1)?.text,'Hola mundo!')
+// Extending a short text into the space of another native object is valid.
+// Extraction of an entire page may suppress the now-overlapping glyphs.
+// The isolated serialized text must be identical to the requested change.
+const adjacentDoc=await PDFDocument.create()
+const adjacentFont=await adjacentDoc.embedFont(StandardFonts.Helvetica)
+const adjacentPage=adjacentDoc.addPage([400,300])
+const editSize=20,editX=30,editY=180
+const replacementText='POETA PEDRO PRADO'
+adjacentPage.drawText('X',{font:adjacentFont,size:editSize,x:editX,y:editY})
+adjacentPage.drawText('PEDRO PRADO',{font:adjacentFont,size:editSize,x:editX+adjacentFont.widthOfTextAtSize('POETA ',editSize),y:editY})
+adjacentDoc.addPage([210,310])
+const adjacentBytes=await adjacentDoc.save()
+const adjacentSnapshot=adjacentBytes.slice()
+const adjacentBefore=inspectPage(engine,adjacentBytes,0)
+assert.equal(adjacentBefore.total,2)
+const extendedText=editObject(engine,adjacentBytes,0,{kind:'text',index:0,text:replacementText})
+assert.equal(readIsolatedText(engine,extendedText,0,0),replacementText)
+assert.equal(readIsolatedText(engine,extendedText,0,1),'PEDRO PRADO')
+assert.deepEqual(inspectPage(engine,extendedText,0).objects[1].bounds,adjacentBefore.objects[1].bounds)
+assert.deepEqual(inspectPage(engine,extendedText,1),inspectPage(engine,adjacentBytes,1))
+assert.deepEqual(adjacentBytes,adjacentSnapshot)
+const shortenedText=editObject(engine,adjacentBytes,0,{kind:'text',index:1,text:'PRADO'})
+assert.equal(readIsolatedText(engine,shortenedText,0,1),'PRADO')
+assert.equal(readIsolatedText(engine,shortenedText,0,0),'X')
+console.log('edición de texto verificada de forma aislada, incluso con solapamiento ok')
 const moved=editObject(engine,bytes,0,{kind:'transform',index:vector.index,dx:10,dy:20,sx:1,sy:1,angle:0})
 const movedVector=inspectPage(engine,moved,0).objects.find(o=>o.type===2)
 assert.ok(movedVector)

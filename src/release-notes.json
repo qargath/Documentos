@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.2.20",
+    "date": "2026-12-04",
+    "title": "Validación de texto editado por objeto",
+    "fixed": [
+      "La edición de texto verifica el contenido nuevo en el objeto aislado de la copia guardada, sin depender de la reconstrucción de lectura de toda la página.",
+      "Los errores de codificación indican dónde comienza la diferencia y conservan el borrador. No se sustituye la fuente ni se descarta el trabajo silenciosamente."
+    ]
+  },
+  {
     "version": "0.2.19",
     "date": "2026-12-04",
     "title": "Eliminar objetos en el editor",

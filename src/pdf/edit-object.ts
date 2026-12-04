@@ -248,7 +248,16 @@ export function editObject(e:Engine,bytes:Uint8Array,pageIndex:number,action:Edi
       ensure(item.bounds.every((v,i)=>Math.abs(v-expected[i])<0.1),'No se pudo verificar el desplazamiento del objeto.')
     }
     if(action.kind==='text') {
-      ensure(item.text===action.text,'El texto guardado no coincide. No se aplicó la edición.')
+      // Reading the whole page can synthesize separators or suppress glyphs
+      // shared with adjacent/overlapping text objects. Verify the serialized
+      // target alone against the NEW user input, never the previous text.
+      const savedText=readIsolatedText(e,output,pageIndex,action.index)
+      if(savedText!==action.text){
+        const expected=[...action.text],actual=[...savedText]
+        let mismatch=0
+        while(mismatch<expected.length&&mismatch<actual.length&&expected[mismatch]===actual[mismatch])mismatch++
+        throw new Error('No se pudo conservar el texto ingresado en este objeto (diferencia desde el carácter '+(mismatch+1)+'). Puede ser un problema de codificación de la fuente PDF. El borrador sigue disponible y la copia anterior no cambió.')
+      }
       if(original.embedded) ensure(item.embedded&&item.font===original.font&&permitsFontEditing(item.fontInfo),'No se pudo verificar la conservación de la fuente incrustada. No se aplicó la edición.')
     }
     if(action.kind==='fill') ensure(item.color===action.color.toLowerCase(),'No se pudo verificar el relleno.')
