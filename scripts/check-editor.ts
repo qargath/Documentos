@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import { compressPdf } from '../src/pdf/compression.ts'
 import { placements } from '../src/pdf/compression-placements.ts'
 import fontkit from '@pdf-lib/fontkit'
-import { readFontPermission, permitsFontEditing, analyzeFont } from '../src/pdf/font-engine.ts'
-import { readFileSync } from 'node:fs'
+import { readFontPermission, permitsFontEditing, analyzeFont, buildTextEncoding } from '../src/pdf/font-engine.ts'
+import { readFileSync, existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { PDFDocument, PDFName, StandardFonts, rgb } from 'pdf-lib'
 import { viewportRectangle, inverseLinear, viewportDelta, caretFromGlyphs, dragMotion, toggleObjectSelection } from '../src/pdf/edit-geometry.ts'
 import { missingFontCharacters } from '../src/pdf/edit-fonts.ts'
@@ -436,3 +437,34 @@ assert.deepEqual(inspectPage(engine,forced.bytes,1),inspectPage(engine,withImage
 assert.deepEqual(withImage,imageBefore)
 assert.equal(readIsolatedText(engine,editTextWithFallback(engine,forced.bytes,0,{kind:'text',index:text.index,text:'Árbol, niño y corazón'}).bytes,0,text.index),'Árbol, niño y corazón')
 console.log('reemplazo nativo de texto y fuente alternativa editable ok')
+
+
+// Exercise a genuine embedded TrueType/CID resource when an editable local
+// font is available. No font program is committed to the repository.
+const localFontPaths=[
+  ...(process.env.WINDIR?[join(process.env.WINDIR,'Fonts','arial.ttf'),join(process.env.WINDIR,'Fonts','calibri.ttf')]:[]),
+  '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
+  '/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf'
+]
+const fixtureText='POETA PEDRO PRADO'
+const fixtureFont=localFontPaths.filter(p=>existsSync(p)).map(p=>new Uint8Array(readFileSync(p))).find(data=>!!buildTextEncoding(data,fixtureText))
+if(fixtureFont){
+  const fixture=await PDFDocument.create()
+  fixture.registerFontkit(fontkit)
+  const face=await fixture.embedFont(fixtureFont,{subset:false})
+  const page=fixture.addPage([400,300])
+  page.drawText('Texto anterior',{font:face,size:12,x:30,y:200})
+  page.drawRectangle({x:30,y:30,width:20,height:20,color:rgb(0,0,0)})
+  const input=await fixture.save()
+  const snapshot=input.slice()
+  const target=inspectPage(engine,input,0).objects.find(o=>o.type===1)
+  assert.ok(target?.embedded)
+  const encoding=buildTextEncoding(fixtureFont,fixtureText)!
+  assert.equal(encoding.codes.length,fixtureText.length)
+  const rebuilt=replaceTextObject(engine,input,0,{kind:'text',index:target.index,text:fixtureText},'reencoded')
+  assert.equal(rebuilt.strategy,'reencoded')
+  assert.equal(readIsolatedText(engine,rebuilt.bytes,0,target.index),fixtureText)
+  assert.equal(inspectPage(engine,rebuilt.bytes,0).objects.find(o=>o.index===target.index)?.embedded,true)
+  assert.deepEqual(input,snapshot)
+  console.log('recodificación CID TrueType con fuente local ok')
+}else console.log('recodificación CID: sin fuente de prueba local compatible; prueba omitida')

@@ -230,6 +230,11 @@ export function replaceTextObject(e:Engine,bytes:Uint8Array,pageIndex:number,act
   ensure(Math.abs((newObject.size??0)-(oldObject.size??0))<.01,'La sustitución alteró el tamaño de letra.')
   ensure(readIsolatedText(e,output,pageIndex,action.index)===action.text,'La fuente nueva no pudo representar el texto completo.')
   if(strategy==='reencoded')ensure(newObject.embedded,'No se pudo conservar la fuente incrustada.')
+  for(const key of ['color','alpha','stroke','strokeAlpha','strokeWidth','renderMode'] as const){
+    const expected=oldObject[key],actual=newObject[key]
+    if(expected===undefined)continue
+    ensure(typeof expected==='number'&&typeof actual==='number'?Math.abs(expected-actual)<.01:expected===actual,'La sustitución alteró una propiedad visual: '+key+'.')
+  }
   for(const item of before.objects){
     if(item.index===action.index)continue
     const retained=after.objects.find(o=>o.index===item.index)
