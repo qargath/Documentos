@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.2.24",
+    "date": "2026-12-04",
+    "title": "Vista previa real de párrafos",
+    "fixed": [
+      "La vista aproximada HTML interpretaba el interlineado en puntos como un multiplicador de CSS. Se reemplaza por un recorte de una copia PDF temporal, generada con el mismo motor de composición que aplica el párrafo.",
+      "La vista se actualiza con una pausa de 350 ms tras escribir o cambiar la alineación, ancho o interlineado; se cancelan solicitudes obsoletas y se conserva la última imagen mientras se prepara otra.",
+      "El recorte se adapta al ancho disponible y muestra tanto el espacio anterior como el ocupado por el párrafo nuevo. No modifica el historial ni los originales."
+    ]
+  },
+  {
     "version": "0.2.23",
     "date": "2026-12-04",
     "title": "Lienzo persistente y actualización diferencial",

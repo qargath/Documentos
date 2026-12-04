@@ -3,8 +3,8 @@ import { createInspectionEngine, inspectPage } from './edit-inspection'
 import { editObject, editTextWithFallback, editParagraph, editSelection, deleteSelection, prepareTextDraft, type EditRequest } from './edit-object'
 
 let engine: ReturnType<typeof createInspectionEngine> | undefined
-self.addEventListener('message', async (event: MessageEvent<{ id: number; bytes: Uint8Array; pageIndex: number; action?: EditRequest; draftIndex?: number }>) => {
-  const { id, bytes, pageIndex, action, draftIndex } = event.data
+self.addEventListener('message', async (event: MessageEvent<{ id: number; bytes: Uint8Array; pageIndex: number; action?: EditRequest; draftIndex?: number; paragraphPreview?:boolean }>) => {
+  const { id, bytes, pageIndex, action, draftIndex, paragraphPreview } = event.data
   try {
     engine ??= fetch(wasmUrl).then(response => {
       if (!response.ok) throw new Error('No se pudo cargar el motor PDFium local.')
@@ -14,7 +14,7 @@ self.addEventListener('message', async (event: MessageEvent<{ id: number; bytes:
     if (draftIndex !== undefined) self.postMessage({id,draft:prepareTextDraft(instance,bytes,pageIndex,draftIndex)})
     else if(action?.kind==='paragraph') {
       const result=editParagraph(instance,bytes,pageIndex,action)
-      self.postMessage({id,bytes:result.bytes,font:result.substitutions.join(', '),strategy:result.substitutions.length?'substitute':'native'})
+      self.postMessage({id,bytes:result.bytes,font:result.substitutions.join(', '),strategy:result.substitutions.length?'substitute':'native',...(paragraphPreview?{inspection:inspectPage(instance,result.bytes,pageIndex)}:{})})
     }
     else if(action?.kind==='text') {
       const result=editTextWithFallback(instance,bytes,pageIndex,action)

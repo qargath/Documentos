@@ -1,6 +1,7 @@
-import {useId,useLayoutEffect,useRef,useState} from 'react'
+import {useEffect,useId,useLayoutEffect,useRef,useState} from 'react'
 import type {EditInspectionModel} from '../hooks/useEditInspection'
-import type {Paragraph,ParagraphAlignment} from '../pdf/paragraph'
+import type {Paragraph,ParagraphAlignment,ParagraphEdit} from '../pdf/paragraph'
+import {RasterSurface} from './RasterSurface'
 
 const button='rounded-lg border border-line bg-well px-3 py-2 text-sm hover:bg-raise disabled:opacity-40'
 const input='mt-1 w-full rounded-lg border border-line bg-well px-3 py-2 text-sm text-ink'
@@ -21,6 +22,12 @@ export function ParagraphEditor({block,model,onFinish}:{block:Paragraph;model:Ed
   const [saving,setSaving]=useState(false)
   const [attempted,setAttempted]=useState(false)
   const lock=useRef(false)
+  const latest=useRef(model);latest.current=model
+  const previewAbort=useRef<AbortController|null>(null)
+  const [rendered,setRendered]=useState<{key:string;raster:ImageData;font?:string}|null>(null)
+  const [previewFailure,setPreviewFailure]=useState<{key:string;message:string}|null>(null)
+  const frameId=model.preview?.frameId
+  const previewKey=JSON.stringify([frameId,text,alignment,width,leading,overlap])
   const valid=!!text.trim()&&text.length<=20000&&Number.isFinite(Number(width))&&Number(width)>=block.size&&Number(width)<=14400&&Number.isFinite(Number(leading))&&Number(leading)>=block.size*.6&&Number(leading)<=500
   useLayoutEffect(()=>{
     const d=dialog.current
@@ -29,18 +36,38 @@ export function ParagraphEditor({block,model,onFinish}:{block:Paragraph;model:Ed
     field.current?.setSelectionRange(0,0)
     return()=>{if(d?.open)d.close()}
   },[])
+  function action():ParagraphEdit{
+    return {kind:'paragraph',indices:block.indices,text,alignment,width:Number(width),leading:Number(leading),allowOverlap:overlap}
+  }
+  useEffect(()=>{
+    if(!valid||saving||!frameId)return
+    const ctrl=new AbortController()
+    previewAbort.current=ctrl
+    const request:ParagraphEdit={kind:'paragraph',indices:block.indices,text,alignment,width:Number(width),leading:Number(leading),allowOverlap:overlap}
+    // Debounce typing. Cancel outdated work, and keep the last completed
+    // image visible until its successor is ready.
+    const timer=window.setTimeout(()=>{
+      if(ctrl.signal.aborted)return
+      setPreviewFailure(null)
+      void latest.current.previewParagraph(request,ctrl.signal).then(result=>{
+        if(!ctrl.signal.aborted)setRendered({key:previewKey,...result})
+      }).catch(error=>{
+        if(!ctrl.signal.aborted)setPreviewFailure({key:previewKey,message:error instanceof Error?error.message:String(error)})
+      })
+    },350)
+    return()=>{window.clearTimeout(timer);ctrl.abort();if(previewAbort.current===ctrl)previewAbort.current=null}
+  },[valid,saving,frameId,previewKey,block.indices,text,alignment,width,leading,overlap])
   async function apply(){
     if(lock.current||!valid)return
-    lock.current=true;setSaving(true);setAttempted(true)
+    lock.current=true;previewAbort.current?.abort();setSaving(true);setAttempted(true)
     try{
-      const ok=await model.apply({kind:'paragraph',indices:block.indices,text,alignment,width:Number(width),leading:Number(leading),allowOverlap:overlap},'Editar párrafo')
+      const ok=await model.apply(action(),'Editar párrafo')
       if(ok)onFinish()
     }finally{lock.current=false;setSaving(false)}
   }
-  const source=model.preview?.objects.find(o=>o.index===block.dominant)
-  const scale=Math.min(1.5,470/Math.max(Number(width)||block.width,1))
-  const font=(source?.fontInfo?.family??source?.font??'').replace(/^[A-Z]{6}\+/,'').replace(/["\\]/g,'')
-  const family=/mono|courier/i.test(font)?'monospace':/serif|times|georgia|cambria/i.test(font)?'serif':'Arial, sans-serif'
+  const failure=previewFailure?.key===previewKey?previewFailure.message:null
+  const fresh=rendered?.key===previewKey
+  const pending=valid&&!fresh&&!failure
   return <dialog ref={dialog} aria-labelledby={titleId} className="fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-[900px] overflow-y-auto rounded-2xl border border-line bg-card p-0 text-ink shadow-2xl backdrop:bg-black/45 backdrop:backdrop-blur-[2px]"
     onCancel={e=>{e.preventDefault();if(!lock.current)onFinish()}}
     onKeyDown={e=>{e.stopPropagation();if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();void apply()}}}>
@@ -58,11 +85,17 @@ export function ParagraphEditor({block,model,onFinish}:{block:Paragraph;model:Ed
         <label className="block min-w-0 text-xs font-medium text-muted">Texto del párrafo
           <textarea ref={field} value={text} disabled={saving} maxLength={20000} spellCheck={false} rows={11} className="mt-2 block min-h-48 w-full resize-y rounded-xl border border-line bg-well p-3 text-[15px] leading-relaxed text-ink outline-stamp" onChange={e=>setText(e.target.value)}/>
         </label>
-        <section className="min-w-0"><p className="text-xs font-medium text-muted">Vista aproximada del flujo</p>
-          <div className="mt-2 max-h-80 min-h-48 overflow-auto rounded-xl border border-line bg-well p-3">
-            <div className="mx-auto max-w-full whitespace-pre-wrap break-words bg-white p-2 text-black shadow-sm" style={{boxSizing:'content-box',width:(Number(width)||block.width)*scale,fontSize:block.size*scale,lineHeight:(Number(leading)||block.leading)*scale,textAlign:alignment,fontFamily:family,color:source?.color??'#000000'}}>{text||' '}</div>
+        <section className="min-w-0">
+          <div className="flex items-baseline justify-between gap-2">
+            <p className="text-xs font-medium text-muted">Vista previa del PDF</p>
+            <span className="text-[11px] text-muted" role="status">{!valid?'Revisa los valores':saving?'Aplicando…':failure?'Vista anterior':pending?'Componiendo…':'Actualizada'}</span>
           </div>
-          <p className="mt-2 text-xs text-muted">La vista es orientativa. Al aplicar se usan las métricas del motor PDF, con los estilos de las palabras conservadas cuando es posible.</p>
+          <div className="mt-2 max-h-80 min-h-48 overflow-y-auto overflow-x-hidden rounded-xl border border-line bg-well p-3" aria-busy={pending}>
+            {rendered?<div className="relative mx-auto w-full bg-white shadow-sm" style={{maxWidth:rendered.raster.width,aspectRatio:rendered.raster.width/rendered.raster.height}}>
+              <RasterSurface frame={rendered.raster} label={fresh?'Párrafo compuesto en PDF':'Última vista previa disponible'}/>
+            </div>:<p className="py-12 text-center text-sm text-muted">{failure?'No hay una vista previa disponible.':valid?'Componiendo el párrafo…':'Introduce texto y formato válidos.'}</p>}
+          </div>
+          {failure?<p role="alert" className="mt-2 text-xs text-note">{failure}</p>:fresh&&rendered?.font?<p className="mt-2 text-xs text-muted">Fuente alternativa: {rendered.font}</p>:<p className="mt-2 text-xs text-muted">{fresh?'Compuesta por el mismo motor que aplica la edición.':'La vista se actualiza al dejar de escribir.'}</p>}
         </section>
       </div>
       <label className="flex items-center gap-2 text-sm text-muted"><input type="checkbox" checked={overlap} disabled={saving} className="accent-stamp" onChange={e=>setOverlap(e.target.checked)}/>Permitir que el nuevo párrafo se superponga a otros elementos</label>

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { DocFile, DocPage } from '../document'
+import type {ParagraphEdit} from '../pdf/paragraph'
+import {paragraphPreviewCrop} from '../pdf/paragraph-preview'
 import type { EditRequest, TextDraftPreview } from '../pdf/edit-object'
 import type { Inspection, PdfObject } from '../pdf/edit-inspection'
 import { loadPdf } from '../pdf/thumbs'
@@ -220,6 +222,63 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
     }
   }
 
+  async function previewParagraph(action:ParagraphEdit,signal:AbortSignal):Promise<{raster:ImageData;font?:string}>{
+    if(!ready||!working||!preview||signal.aborted)throw Error('La página ya no está disponible.')
+    const selected=new Set(action.indices)
+    const before=preview.objects.filter(o=>selected.has(o.index))
+    if(before.length!==selected.size||!before.length)throw Error('La selección ya no está disponible.')
+    const w=new Worker(new URL('../pdf/edit-inspection.worker.ts',import.meta.url),{type:'module'})
+    let task:ReturnType<typeof loadPdf>|undefined
+    let rejectPending:((reason:Error)=>void)|undefined
+    const abort=()=>{
+      w.terminate()
+      rejectPending?.(Error('Vista previa cancelada.'))
+      if(task)void task.destroy().catch(()=>{})
+    }
+    signal.addEventListener('abort',abort,{once:true})
+    try{
+      const result=await new Promise<{bytes:Uint8Array;inspection:Inspection;font?:string}>((resolve,reject)=>{
+        rejectPending=reject
+        if(signal.aborted){abort();return}
+        w.onmessage=(event:MessageEvent<{id:number;bytes?:Uint8Array;inspection?:Inspection;font?:string;error?:string}>)=>{
+          const {bytes,inspection,font,error}=event.data
+          if(bytes&&inspection)resolve({bytes,inspection,font})
+          else reject(Error(error??'No se pudo componer la vista previa.'))
+        }
+        w.onerror=event=>reject(Error(event.message||'Error del motor de vista previa.'))
+        w.onmessageerror=()=>reject(Error('Respuesta inválida de vista previa.'))
+        w.postMessage({id:1,bytes:working.bytes,pageIndex:working.pageIndex,action,paragraphPreview:true})
+      })
+      rejectPending=undefined
+      w.terminate()
+      if(signal.aborted)throw Error('Vista previa cancelada.')
+      const first=Math.min(...selected)
+      const count=result.inspection.total-preview.total+selected.size
+      const after=result.inspection.objects.filter(o=>o.index>=first&&o.index<first+count)
+      if(count<=0||after.length!==count||after.some(o=>o.type!==1))throw Error('No se pudo delimitar el párrafo compuesto.')
+      task=loadPdf(result.bytes)
+      const pdf=await task.promise,sheet=await pdf.getPage(working.pageIndex+1)
+      const base=sheet.getViewport({scale:1})
+      const viewport=sheet.getViewport({scale:Math.min(2,1800/Math.max(base.width,base.height))})
+      const canvas=document.createElement('canvas')
+      canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height)
+      try{
+        await sheet.render({canvas,viewport}).promise
+        if(signal.aborted)throw Error('Vista previa cancelada.')
+        const ctx=canvas.getContext('2d')
+        if(!ctx)throw Error('No se pudo dibujar la vista previa.')
+        const crop=paragraphPreviewCrop(before,after,viewport.transform,canvas.width,canvas.height)
+        return {raster:ctx.getImageData(crop.x,crop.y,crop.width,crop.height),font:result.font}
+      }finally{
+        canvas.width=0;canvas.height=0;sheet.cleanup()
+      }
+    }finally{
+      signal.removeEventListener('abort',abort)
+      w.terminate()
+      if(task)void task.destroy().catch(()=>{})
+    }
+  }
+
   async function draftBackground(index:number,signal:AbortSignal):Promise<{blob:Blob;fontData?:Uint8Array}> {
     if(!ready||!working||!preview)throw new Error('La página ya no está disponible.')
     const w=new Worker(new URL('../pdf/edit-inspection.worker.ts',import.meta.url),{type:'module'})
@@ -255,7 +314,7 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
   }
 
   return {
-    preview, error, editError, mutating, drafting, setDrafting, draftBackground, apply, pageIndex, move, zoom, setZoom,
+    preview, error, editError, mutating, drafting, setDrafting, draftBackground, previewParagraph, apply, pageIndex, move, zoom, setZoom,
     loading, refreshing, ready,
     selectedIndex, selectedIndices,
     setSelection: (indices:number[])=>{if(ready&&!mutationLock.current&&!drafting)setSelectedIndices([...new Set(indices)].sort((a,b)=>a-b))},
