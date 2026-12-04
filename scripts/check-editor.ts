@@ -512,4 +512,5 @@ for(const alignment of ['left','center','right','justify'] as const){
   assert.match(output.objects[0].font??'',/Bold/)
 }
 assert.deepEqual(paragraphBytes,paragraphSnapshot)
+assert.throws(()=>editParagraph(engine,paragraphBytes,0,{kind:'paragraph',indices:detected.indices,text:'Una palabra demasiado larga para el ancho',alignment:'left',width:12,leading:15,allowOverlap:false}),/supera el ancho/)
 console.log('detección, estilos y edición de párrafos con cuatro alineaciones ok')

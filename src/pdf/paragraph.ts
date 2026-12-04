@@ -88,7 +88,8 @@ export function describeParagraph(objects:PdfObject[],indices:number[]):Paragrap
   const nonlast=rows.slice(0,-1)
   const alignedLeft=nonlast.length>0&&nonlast.every(row=>Math.abs(row.left-l)<size*.8)
   const alignedRight=nonlast.length>0&&nonlast.every(row=>Math.abs(row.right-r)<size*.8)
-  const alignment:ParagraphAlignment=rows.length>1&&alignedLeft&&alignedRight?'justify':rows.length>1&&alignedRight&&!alignedLeft?'right':'left'
+  const centered=rows.length>1&&!alignedLeft&&!alignedRight&&rows.every(row=>Math.abs((row.left+row.right-l-r)/2)<size*.8)
+  const alignment:ParagraphAlignment=rows.length>1&&alignedLeft&&alignedRight?'justify':centered?'center':rows.length>1&&alignedRight&&!alignedLeft?'right':'left'
   return {indices:chosen.map(o=>o.index).sort((a,b)=>a-b),text:words.map(w=>w.text).join(' '),words,left:l,top:rows[0].baseline,width:Math.max(size,r-l+size*.15),leading:Math.max(size*.8,leading),size,alignment,dominant}
 }
 export function detectParagraph(objects:PdfObject[],anchor:number):Paragraph|null{

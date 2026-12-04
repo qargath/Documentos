@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, type PointerEvent, type MouseEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type PointerEvent, type MouseEvent } from 'react'
 import { fontPermissionLabel, permitsFontEditing } from '../pdf/font-policy'
 import { InlineTextEditor } from './InlineTextEditor'
 import { ParagraphEditor } from './ParagraphEditor'
-import { detectParagraph, describeParagraph, paragraphEligible, type Paragraph } from '../pdf/paragraph'
+import { detectParagraph, describeParagraph, type Paragraph } from '../pdf/paragraph'
 import { caretFromGlyphs, viewportDelta, dragMotion, toggleObjectSelection, type DragMotion } from '../pdf/edit-geometry'
 import type { VisualObject, EditInspectionModel } from '../hooks/useEditInspection'
 import { idsInside, marqueeSelection, type Rect } from '../marquee'
@@ -45,7 +45,7 @@ export function EditStage({ model, pageCount, busy, canDelete, onDelete }: { mod
   ) : []
   function beginParagraph(anchor?:number){
     if(busy||!preview||preview.protected||preview.imageOnly)return
-    const block=anchor!==undefined?detectParagraph(preview.objects,anchor):selectedIndices.length>1?describeParagraph(preview.objects,selectedIndices):selectedIndices.length===1?detectParagraph(preview.objects,selectedIndices[0]):null
+    const block=anchor!==undefined?detectParagraph(preview.objects,anchor):selectedBlock
     if(!block)return
     cancelDrag();cancelBand(false)
     setSelection(block.indices)
@@ -53,7 +53,11 @@ export function EditStage({ model, pageCount, busy, canDelete, onDelete }: { mod
     model.setDrafting(true)
   }
   function finishParagraph(){setParagraphDraft(null);model.setDrafting(false)}
-  const paragraphReady=!!preview&&!preview.protected&&!preview.imageOnly&&selectedIndices.length>0&&selectedIndices.every(index=>preview.objects.some(o=>o.index===index&&paragraphEligible(o)))
+  const selectedBlock=useMemo(()=>{
+    if(!preview||preview.protected||preview.imageOnly||!selectedIndices.length)return null
+    return selectedIndices.length>1?describeParagraph(preview.objects,selectedIndices):detectParagraph(preview.objects,selectedIndices[0])
+  },[preview,selectedIndices])
+  const paragraphReady=!!selectedBlock
   function beginText(e:MouseEvent<HTMLButtonElement>,o:VisualObject) {
     e.stopPropagation()
     if(e.ctrlKey||e.metaKey||e.altKey||e.shiftKey||busy||!preview||preview.protected||preview.imageOnly||!sheet.current||o.type!==1||!o.text)return

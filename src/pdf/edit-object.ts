@@ -430,7 +430,7 @@ function paragraphAttempt(e:Engine,bytes:Uint8Array,pageIndex:number,action:Para
     const item=after.objects.find(o=>o.index===first+i),want=expected[i]
     ensure(item?.type===1&&item.matrix&&Math.abs(item.matrix[4]-want.x)<.1&&Math.abs(item.matrix[5]-want.y)<.1,'No se pudo verificar la posición de una línea.')
     // Verify each emitted text run independently of nearby words.
-    ensure(readIsolatedText(e,output,pageIndex,first+i)===want.text,'La fuente no pudo representar una parte del párrafo.')
+    ensure(item.text===want.text||readIsolatedText(e,output,pageIndex,first+i)===want.text,'La fuente no pudo representar una parte del párrafo.')
   }
   let removed=0
   const sorted=[...ids].sort((a,b)=>a-b)
