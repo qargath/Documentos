@@ -8,7 +8,8 @@ import { viewportRectangle, viewportPoint, inverseLinear, type InverseLinear } f
 
 export type VisualObject = PdfObject & { rect: [number, number, number, number]; visualGlyphs?: {char:string;rect:[number,number,number,number]}[]; baseline?: [number,number]; horizontal?: boolean; fontPixels?: number }
 type Preview = {
-  url: string
+  frameId: string
+  raster: ImageData
   width: number
   height: number
   objects: VisualObject[]
@@ -17,7 +18,7 @@ type Preview = {
   protected: boolean
   inverse: InverseLinear
 }
-type PageResult = { key: string; data: Preview; working: WorkingPage }
+type PageResult = { key: string; pageId:string; data: Preview; working: WorkingPage }
 type PageError = { key: string; message: string }
 
 export function useEditInspection(files: DocFile[], pages: DocPage[], active: boolean, onCommit: (file: DocFile, page: DocPage, bytes: Uint8Array, label: string, isolated: boolean) => void) {
@@ -47,9 +48,13 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
   const pageIndex = current ? pages.findIndex(p => p.id === current.id) : 0
   useEffect(()=>{for(const cachedKey of sourceCache.current.keys())if(!files.some(f=>cachedKey.startsWith(f.id+':')))sourceCache.current.delete(cachedKey)},[files])
   const key=current?pageWorkingKey(current):''
-  const preview = active && result?.key===key ? result.data : null
-  const working = active && result?.key===key ? result.working : null
+  const visible = active && result?.pageId===currentId ? result : null
+  const preview = visible?.data??null
+  const ready = !!visible && visible.key===key
+  const working = ready ? visible?.working??null : null
   const error = active && failure?.key===key ? failure.message : null
+  const loading=!!(active&&file&&!ready&&!error)
+  const refreshing=!!preview&&loading
 
   useEffect(() => {
     if (!active) return
@@ -57,10 +62,14 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
   }, [active])
 
   useEffect(() => {
-    setResult(null); setFailure(null); setSelectedIndices([]); setEditError(null); setDrafting(false)
-    if (!active || !file || !current || currentId === undefined || sourceIndex === undefined) return
+    setFailure(null); setEditError(null)
+    if (!active || !file || !current || currentId === undefined || sourceIndex === undefined) {
+      setResult(null);setSelectedIndices([]);setDrafting(false);pendingSelection.current=null
+      return
+    }
+    // The previous frame remains visible while its successor is prepared.
+    // Keep selection until publication, but never expose stale working bytes.
     let stopped = false
-    let objectUrl: string | null = null
     let task: ReturnType<typeof loadPdf> | undefined
     let cleanupWorker = () => {}
     const id = ++serial.current
@@ -115,15 +124,17 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
           const canvas = document.createElement('canvas')
           canvas.width = Math.ceil(viewport.width)
           canvas.height = Math.ceil(viewport.height)
-          await sheet.render({ canvas, viewport }).promise
-          const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'))
-          canvas.width = 0; canvas.height = 0
-          if (!blob) throw new Error('No se pudo dibujar la página.')
-          return { blob, base }
+          try{
+            await sheet.render({ canvas, viewport }).promise
+            const ctx=canvas.getContext('2d')
+            if(!ctx)throw new Error('No se pudo dibujar la página.')
+            const raster=ctx.getImageData(0,0,canvas.width,canvas.height)
+            return { raster, base }
+          }finally{canvas.width=0;canvas.height=0;sheet.cleanup()}
         }
         const [data, rendered] = await Promise.all([inspection, render()])
         if (stopped) return
-        const { base, blob } = rendered
+        const { base, raster } = rendered
         const objects: VisualObject[] = data.objects.map(o => {
           const rect=viewportRectangle(o.bounds,base.transform,base.width,base.height)
           const visualGlyphs=o.glyphs?.map(g=>({char:g.char,rect:viewportRectangle(g.bounds,base.transform,base.width,base.height)}))
@@ -136,14 +147,11 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
           const fontPixels=matrix&&o.size?o.size*Math.hypot(a*matrix[2]+c*matrix[3],b*matrix[2]+d*matrix[3]):undefined
           return {...o,rect,visualGlyphs,baseline,horizontal,fontPixels}
         })
-        objectUrl = URL.createObjectURL(blob)
         const nextSelection=pendingSelection.current
-        if(nextSelection&&nextSelection.pageId===targetId&&nextSelection.sourceKey!==targetKey) {
-          pendingSelection.current=null
-          setSelectedIndices(nextSelection.indices.filter(index=>objects.some(o=>o.index===index)))
-        }
-        setResult({ key:targetKey, working:input, data: {
-          url: objectUrl, width: base.width, height: base.height, objects, total: data.total, imageOnly: data.imageOnly, protected: data.protected,
+        pendingSelection.current=null
+        setSelectedIndices(nextSelection&&nextSelection.pageId===targetId&&nextSelection.sourceKey!==targetKey?nextSelection.indices.filter(index=>objects.some(o=>o.index===index)):[])
+        setResult({ key:targetKey, pageId:targetId, working:input, data: {
+          frameId:targetKey+':'+id, raster, width: base.width, height: base.height, objects, total: data.total, imageOnly: data.imageOnly, protected: data.protected,
           inverse: inverseLinear(base.transform),
         } })
       } catch (err) {
@@ -160,7 +168,6 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
       cleanupWorker()
       if (worker.current) { worker.current.terminate(); worker.current = null }
       if (task) void task.destroy().catch(() => {})
-      if (objectUrl) URL.revokeObjectURL(objectUrl)
     }
   }, [active, file, currentId, sourceIndex, key])
 
@@ -180,7 +187,7 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
   }
 
   async function apply(action: EditRequest, label: string):Promise<boolean> {
-    if (activePage.current !== currentId || context.current.files !== files || context.current.pages !== pages || !context.current.active || mutationLock.current || !active || !file || !current || !working || !preview || preview.protected || preview.imageOnly || sourceIndex===undefined) return false
+    if (activePage.current !== currentId || context.current.files !== files || context.current.pages !== pages || !context.current.active || mutationLock.current || !active || !file || !current || !ready || !working || !preview || preview.protected || preview.imageOnly || sourceIndex===undefined) return false
     const indices=action.kind==='selection'||action.kind==='deleteSelection'||action.kind==='paragraph'?action.indices:[action.index]
     if (!indices.length||!indices.every(index=>preview.objects.some(o=>o.index===index && [1,2,3].includes(o.type)))) return false
     mutationLock.current=true
@@ -214,7 +221,7 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
   }
 
   async function draftBackground(index:number,signal:AbortSignal):Promise<{blob:Blob;fontData?:Uint8Array}> {
-    if(!working||!preview)throw new Error('La página ya no está disponible.')
+    if(!ready||!working||!preview)throw new Error('La página ya no está disponible.')
     const w=new Worker(new URL('../pdf/edit-inspection.worker.ts',import.meta.url),{type:'module'})
     let task:ReturnType<typeof loadPdf>|undefined
     const abort=()=>{w.terminate();if(task)void task.destroy().catch(()=>{})}
@@ -249,10 +256,10 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
 
   return {
     preview, error, editError, mutating, drafting, setDrafting, draftBackground, apply, pageIndex, move, zoom, setZoom,
-    loading: !!(active && file && !preview && !error),
+    loading, refreshing, ready,
     selectedIndex, selectedIndices,
-    setSelection: (indices:number[])=>{if(!mutationLock.current&&!drafting)setSelectedIndices([...new Set(indices)].sort((a,b)=>a-b))},
-    select: (index: number | null) => { if (!mutationLock.current && !drafting) setSelectedIndices(index===null?[]:[index]) },
+    setSelection: (indices:number[])=>{if(ready&&!mutationLock.current&&!drafting)setSelectedIndices([...new Set(indices)].sort((a,b)=>a-b))},
+    select: (index: number | null) => { if (ready && !mutationLock.current && !drafting) setSelectedIndices(index===null?[]:[index]) },
     selected: preview?.objects.find(o => o.index === selectedIndex) ?? null,
   }
 }

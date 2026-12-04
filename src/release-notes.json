@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.2.23",
+    "date": "2026-12-04",
+    "title": "Lienzo persistente y actualización diferencial",
+    "fixed": [
+      "La página permanece visible al mover, borrar o editar objetos. La nueva revisión se prepara fuera del lienzo y se publica sin sustituir la imagen por una pantalla de carga.",
+      "Un canvas persistente compara píxeles RGBA por bloques de 64 × 64 y escribe solo las regiones modificadas. Se elimina la codificación/decodificación PNG de la vista principal.",
+      "La selección y sus hitboxes se publican junto al nuevo raster. Durante el refresco no se pueden aplicar acciones sobre índices obsoletos; el zoom y el scroll se conservan."
+    ],
+    "changed": [
+      "El borrador de texto confirmado permanece visible hasta que llega la nueva revisión."
+    ]
+  },
+  {
     "version": "0.2.22",
     "date": "2026-12-04",
     "title": "Edición de párrafos PDF",

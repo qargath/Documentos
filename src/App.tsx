@@ -126,7 +126,7 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
   const thumbSources = editing || compressing || converting || notesOpen ? [] : [...state.files,...state.pages.flatMap(page=>page.revision?[{id:page.revision.id,bytes:page.revision.bytes}]:[])]
   const docThumbs = useMergeThumbs(thumbSources)
   const inspection = useEditInspection(state.files, state.pages, editing && !notesOpen, commitObjectEdit)
-  const editBusy = inspection.drafting || inspection.mutating || conversionLock.current || state.phase !== 'idle'
+  const editBusy = inspection.drafting || inspection.mutating || inspection.refreshing || conversionLock.current || state.phase !== 'idle'
   const editBusyRef = useRef(false)
   editBusyRef.current = editBusy
   const requestConfirmation:RequestConfirmation=request=>{
@@ -322,7 +322,7 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
     applyOrder(moveGroup(pagesRef.current, ids, activeId, overId), moving)
   }
 
-  const canDeleteObjects=!!inspection.preview&&!inspection.preview.protected&&!inspection.preview.imageOnly&&inspection.selectedIndices.length>0&&inspection.selectedIndices.every(index=>inspection.preview!.objects.some(o=>o.index===index&&[1,2,3].includes(o.type)))
+  const canDeleteObjects=inspection.ready&&!!inspection.preview&&!inspection.preview.protected&&!inspection.preview.imageOnly&&inspection.selectedIndices.length>0&&inspection.selectedIndices.every(index=>inspection.preview!.objects.some(o=>o.index===index&&[1,2,3].includes(o.type)))
 
   function deleteSelectedObjects(){
     if(!editing||notesOpen||editBusyRef.current||confirmationRef.current||!canDeleteObjects)return
@@ -1053,7 +1053,7 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
             : compressing
               ? state.phase==='building'?'Comprimiendo…':compressed?'La copia está lista para comparar y descargar.':'Elige un modo y prepara la copia.'
             : editing
-              ? inspection.mutating ? 'Aplicando edición en caché…' : inspection.drafting ? 'Enter confirma · Escape cancela' : inspection.loading ? 'Inspeccionando página…' : fresh ? 'La copia editada está lista para descargar.' : state.pages.length ? 'Selecciona un objeto y edita sus propiedades.' : 'Abre un PDF digital.'
+              ? inspection.mutating ? 'Aplicando edición en caché…' : inspection.drafting ? 'Enter confirma · Escape cancela' : inspection.refreshing ? 'Actualizando la vista…' : inspection.loading ? 'Inspeccionando página…' : fresh ? 'La copia editada está lista para descargar.' : state.pages.length ? 'Selecciona un objeto y edita sus propiedades.' : 'Abre un PDF digital.'
               : merging
               ? joinStatus
               : splitting

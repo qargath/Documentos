@@ -8,7 +8,7 @@ type Props={
   pageHeight:number
   viewportWidth:number
   model:EditInspectionModel
-  onFinish:()=>void
+  onFinish:(committed?:boolean)=>void
 }
 
 // A native single-line input is positioned on the selected PDF text object's baseline.
@@ -60,6 +60,10 @@ export function InlineTextEditor({object,caret,pageWidth,pageHeight,viewportWidt
     void latest.current.model.draftBackground(object.index,ctrl.signal).then(async result=>{
       if(disposed)return
       url=URL.createObjectURL(result.blob)
+      const image=new Image()
+      image.src=url
+      await image.decode()
+      if(disposed)return
       setBackground(url)
       if(result.fontData?.byteLength) {
         try {
@@ -91,7 +95,7 @@ export function InlineTextEditor({object,caret,pageWidth,pageHeight,viewportWidt
     committing.current=true;setSaving(true)
     const ok=await latest.current.model.apply(text.trim()?{kind:'text',index:object.index,text}:{kind:'delete',index:object.index},text.trim()?'Modificar texto':'Eliminar texto')
     committing.current=false
-    if(ok){finished.current=true;latest.current.onFinish()}
+    if(ok){finished.current=true;latest.current.onFinish(true)}
     else{setSaving(false);requestAnimationFrame(()=>input.current?.focus({preventScroll:true}))}
   }
   const ascent=fontMetrics.ascent*px,descent=fontMetrics.descent*px

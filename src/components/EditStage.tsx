@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent, type MouseEvent } from 'react'
 import { fontPermissionLabel, permitsFontEditing } from '../pdf/font-policy'
+import { RasterSurface } from './RasterSurface'
 import { InlineTextEditor } from './InlineTextEditor'
 import { ParagraphEditor } from './ParagraphEditor'
 import { detectParagraph, describeParagraph, type Paragraph } from '../pdf/paragraph'
@@ -14,6 +15,7 @@ const heading = 'text-[11px] font-semibold tracking-[0.12em] text-gold uppercase
 
 export function EditStage({ model, pageCount, busy, canDelete, onDelete }: { model: EditInspectionModel; pageCount: number; busy: boolean; canDelete:boolean; onDelete:()=>void }) {
   const { preview, error, loading, pageIndex, move, zoom, setZoom, selectedIndices, select, setSelection } = model
+  const objectBusy=busy||!model.ready
   const scroll = useRef<HTMLDivElement>(null)
   const sheet = useRef<HTMLDivElement>(null)
   const drag = useRef<{index:number;indices:number[];x:number;y:number;pid:number;url:string;target:HTMLButtonElement;lastX:number;lastY:number;copy:boolean}|null>(null)
@@ -25,10 +27,10 @@ export function EditStage({ model, pageCount, busy, canDelete, onDelete }: { mod
   const [draft,setDraft]=useState<{url:string;object:VisualObject;caret:number}|null>(null)
   const [paragraphMode,setParagraphMode]=useState(false)
   const [paragraphDraft,setParagraphDraft]=useState<{url:string;block:Paragraph}|null>(null)
-  const activeParagraph=paragraphDraft&&paragraphDraft.url===preview?.url?paragraphDraft:null
-  useEffect(()=>{if(paragraphDraft&&paragraphDraft.url!==preview?.url){setParagraphDraft(null);model.setDrafting(false)}},[paragraphDraft,preview?.url,model.setDrafting])
-  const activeDraft=draft&&draft.url===preview?.url?draft:null
-  useEffect(()=>{ if(draft&&draft.url!==preview?.url) {setDraft(null);model.setDrafting(false)} },[draft,preview?.url,model.setDrafting])
+  const activeParagraph=paragraphDraft&&paragraphDraft.url===preview?.frameId?paragraphDraft:null
+  useEffect(()=>{if(paragraphDraft&&paragraphDraft.url!==preview?.frameId){setParagraphDraft(null);model.setDrafting(false)}},[paragraphDraft,preview?.frameId,model.setDrafting])
+  const activeDraft=draft&&draft.url===preview?.frameId?draft:null
+  useEffect(()=>{ if(draft&&(draft.url!==preview?.frameId||(!model.ready&&!!error))) {setDraft(null);model.setDrafting(false)} },[draft,preview?.frameId,model.ready,error,model.setDrafting])
   useEffect(() => {
     const element = scroll.current
     if (!element) return
@@ -44,12 +46,12 @@ export function EditStage({ model, pageCount, busy, canDelete, onDelete }: { mod
     b.rect[2]*b.rect[3]-a.rect[2]*a.rect[3] || a.index-b.index,
   ) : []
   function beginParagraph(anchor?:number){
-    if(busy||!preview||preview.protected||preview.imageOnly)return
+    if(objectBusy||!preview||preview.protected||preview.imageOnly)return
     const block=anchor!==undefined?detectParagraph(preview.objects,anchor):selectedBlock
     if(!block)return
     cancelDrag();cancelBand(false)
     setSelection(block.indices)
-    setParagraphDraft({url:preview.url,block})
+    setParagraphDraft({url:preview.frameId,block})
     model.setDrafting(true)
   }
   function finishParagraph(){setParagraphDraft(null);model.setDrafting(false)}
@@ -60,17 +62,17 @@ export function EditStage({ model, pageCount, busy, canDelete, onDelete }: { mod
   const paragraphReady=!!selectedBlock
   function beginText(e:MouseEvent<HTMLButtonElement>,o:VisualObject) {
     e.stopPropagation()
-    if(e.ctrlKey||e.metaKey||e.altKey||e.shiftKey||busy||!preview||preview.protected||preview.imageOnly||!sheet.current||o.type!==1||!o.text)return
+    if(e.ctrlKey||e.metaKey||e.altKey||e.shiftKey||objectBusy||!preview||preview.protected||preview.imageOnly||!sheet.current||o.type!==1||!o.text)return
     if(!o.horizontal||/[\r\n]/.test(o.text)||(o.embedded&&!permitsFontEditing(o.fontInfo)))return
     if(paragraphMode){beginParagraph(o.index);return}
     const rect=sheet.current.getBoundingClientRect()
     const caret=caretFromGlyphs(o.text,o.visualGlyphs??[],(e.clientX-rect.left)/rect.width,(e.clientY-rect.top)/rect.height,o.rect)
     drag.current=null;setOffset(null)
     select(o.index)
-    setDraft({url:preview.url,object:o,caret})
+    setDraft({url:preview.frameId,object:o,caret})
     model.setDrafting(true)
   }
-  function finishText(){setDraft(null);model.setDrafting(false)}
+  function finishText(committed=false){if(!committed)setDraft(null);model.setDrafting(false)}
   function cancelDrag() {
     const d=drag.current
     drag.current=null
@@ -86,15 +88,15 @@ export function EditStage({ model, pageCount, busy, canDelete, onDelete }: { mod
     }
   }
   function startBand(e:PointerEvent<HTMLDivElement>) {
-    if(busy||activeDraft||!preview||preview.imageOnly||e.button!==0||drag.current)return
+    if(objectBusy||activeDraft||!preview||preview.imageOnly||e.button!==0||drag.current)return
     if(e.target instanceof Element&&e.target.closest('button,input,textarea,select,a'))return
     e.preventDefault()
-    band.current={pid:e.pointerId,x:e.clientX,y:e.clientY,base:[...selectedIndices],additive:e.ctrlKey||e.metaKey||e.shiftKey,active:false,target:e.currentTarget,url:preview.url}
+    band.current={pid:e.pointerId,x:e.clientX,y:e.clientY,base:[...selectedIndices],additive:e.ctrlKey||e.metaKey||e.shiftKey,active:false,target:e.currentTarget,url:preview.frameId}
     e.currentTarget.setPointerCapture(e.pointerId)
   }
   function updateBand(e:PointerEvent<HTMLDivElement>) {
     const d=band.current
-    if(!d||d.pid!==e.pointerId||!sheet.current||!preview||d.url!==preview.url)return
+    if(!d||d.pid!==e.pointerId||!sheet.current||!preview||d.url!==preview.frameId)return
     if(Math.hypot(e.clientX-d.x,e.clientY-d.y)<4&&!d.active)return
     d.active=true
     const rect={left:Math.min(d.x,e.clientX),top:Math.min(d.y,e.clientY),right:Math.max(d.x,e.clientX),bottom:Math.max(d.y,e.clientY)}
@@ -135,10 +137,10 @@ export function EditStage({ model, pageCount, busy, canDelete, onDelete }: { mod
       window.removeEventListener('blur',blur)
     }
   },[])
-  useEffect(()=>{if(drag.current&&drag.current.url!==preview?.url)cancelDrag();if(band.current&&band.current.url!==preview?.url)cancelBand(false)},[preview?.url])
+  useEffect(()=>{if(drag.current&&drag.current.url!==preview?.frameId)cancelDrag();if(band.current&&band.current.url!==preview?.frameId)cancelBand(false)},[preview?.frameId])
   useEffect(()=>{
     function deleteKey(event:KeyboardEvent){
-      if(event.key!=='Delete'||event.repeat||event.isComposing||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey||event.defaultPrevented||busy||!canDelete||drag.current||band.current)return
+      if(event.key!=='Delete'||event.repeat||event.isComposing||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey||event.defaultPrevented||objectBusy||!canDelete||drag.current||band.current)return
       const target=event.target
       if(target instanceof Element&&target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"],dialog'))return
       if(document.querySelector('dialog[open]'))return
@@ -147,10 +149,10 @@ export function EditStage({ model, pageCount, busy, canDelete, onDelete }: { mod
     }
     window.addEventListener('keydown',deleteKey)
     return()=>window.removeEventListener('keydown',deleteKey)
-  },[busy,canDelete,onDelete])
+  },[objectBusy,canDelete,onDelete])
 
   function startDrag(e:PointerEvent<HTMLButtonElement>,o:VisualObject) {
-    if(busy||!preview||e.button!==0||band.current)return
+    if(objectBusy||!preview||e.button!==0||band.current)return
     e.stopPropagation()
     if(e.ctrlKey||e.metaKey)return
     const indices=selectedIndices.includes(o.index)?[...selectedIndices]:[o.index]
@@ -159,7 +161,7 @@ export function EditStage({ model, pageCount, busy, canDelete, onDelete }: { mod
       const item=preview.objects.find(obj=>obj.index===index)
       return item&&[1,2,3].includes(item.type)&&!(item.type===1&&item.embedded&&!permitsFontEditing(item.fontInfo))
     }))return
-    drag.current={index:o.index,indices,x:e.clientX,y:e.clientY,pid:e.pointerId,url:preview.url,target:e.currentTarget,lastX:0,lastY:0,copy:false}
+    drag.current={index:o.index,indices,x:e.clientX,y:e.clientY,pid:e.pointerId,url:preview.frameId,target:e.currentTarget,lastX:0,lastY:0,copy:false}
     e.currentTarget.setPointerCapture(e.pointerId)
   }
   function moveDrag(e:PointerEvent<HTMLButtonElement>) {
@@ -177,7 +179,7 @@ export function EditStage({ model, pageCount, busy, canDelete, onDelete }: { mod
     const dx=e.clientX-d.x,dy=e.clientY-d.y
     const motion=dragMotion(dx,dy,e.shiftKey,e.altKey,d.copy)
     cancelDrag()
-    if(busy||!preview||preview.url!==d.url||!sheet.current||Math.hypot(dx,dy)<4)return
+    if(objectBusy||!preview||preview.frameId!==d.url||!sheet.current||Math.hypot(dx,dy)<4)return
     const box=sheet.current.getBoundingClientRect()
     const [pdfX,pdfY]=viewportDelta(motion.x,motion.y,preview.inverse,box.width,box.height,preview.width,preview.height)
     if(d.indices.length>1)void model.apply({kind:'selection',indices:d.indices,dx:pdfX,dy:pdfY,duplicate:motion.duplicate},(motion.duplicate?'Duplicar ':'Mover ')+d.indices.length+' objetos')
@@ -198,8 +200,8 @@ export function EditStage({ model, pageCount, busy, canDelete, onDelete }: { mod
             <button type="button" disabled={busy} aria-pressed={!paragraphMode} className={'rounded-md px-2 py-1.5 text-xs '+(!paragraphMode?'bg-card font-semibold text-stamp shadow-sm':'text-muted')} onClick={()=>setParagraphMode(false)}>Objeto</button>
             <button type="button" disabled={busy} aria-pressed={paragraphMode} className={'rounded-md px-2 py-1.5 text-xs '+(paragraphMode?'bg-card font-semibold text-stamp shadow-sm':'text-muted')} onClick={()=>setParagraphMode(true)}>Párrafo</button>
           </div>
-          <button type="button" className={button} disabled={busy||!paragraphReady} onClick={()=>beginParagraph()} title="Editar párrafo detectado o selección de textos">Editar párrafo</button>
-          <button className={button+' inline-flex items-center gap-2 text-stamp'} type="button" disabled={busy||!canDelete} onClick={()=>{if(!drag.current&&!band.current)onDelete()}} title="Eliminar selección (Supr / DEL)" aria-label="Eliminar selección" aria-keyshortcuts="Delete"><Icon svg={actionIcons.limpiar}/><span>Eliminar{selectedIndices.length>1?' ('+selectedIndices.length+')':''}</span></button>
+          <button type="button" className={button} disabled={objectBusy||!paragraphReady} onClick={()=>beginParagraph()} title="Editar párrafo detectado o selección de textos">Editar párrafo</button>
+          <button className={button+' inline-flex items-center gap-2 text-stamp'} type="button" disabled={objectBusy||!canDelete} onClick={()=>{if(!drag.current&&!band.current)onDelete()}} title="Eliminar selección (Supr / DEL)" aria-label="Eliminar selección" aria-keyshortcuts="Delete"><Icon svg={actionIcons.limpiar}/><span>Eliminar{selectedIndices.length>1?' ('+selectedIndices.length+')':''}</span></button>
           <span className="h-6 border-l border-line" aria-hidden="true"/>
           <button className={button} type="button" disabled={busy||zoom<=50} onClick={() => setZoom(z => Math.max(50,z-25))} aria-label="Reducir zoom">−</button>
           <button className={button} type="button" disabled={busy} onClick={() => setZoom(100)} title="Ajustar zoom">{zoom}%</button>
@@ -207,18 +209,19 @@ export function EditStage({ model, pageCount, busy, canDelete, onDelete }: { mod
         </div>
       </div>
       {offset&&<p className="sr-only" role="status">{offset.duplicate?'Duplicando objeto':'Moviendo objeto'}</p>}
-      <div ref={scroll} className="min-h-0 flex-1 overflow-auto select-none" onPointerDown={startBand} onPointerMove={updateBand} onPointerUp={endBand} onPointerCancel={()=>cancelBand(true)} onLostPointerCapture={e=>{if(band.current?.pid===e.pointerId)cancelBand(true)}}>
+      <div ref={scroll} className="min-h-0 flex-1 overflow-auto select-none" aria-busy={model.refreshing} onPointerDown={startBand} onPointerMove={updateBand} onPointerUp={endBand} onPointerCancel={()=>cancelBand(true)} onLostPointerCapture={e=>{if(band.current?.pid===e.pointerId)cancelBand(true)}}>
         {preview ? (
           <div ref={sheet} className="relative mx-auto my-2 overflow-hidden bg-white shadow-md" style={{ width, aspectRatio: preview.width / preview.height }}>
-            <img className="absolute inset-0 h-full w-full select-none" draggable={false} src={preview.url} alt={'Página '+(pageIndex+1)} />
+            <RasterSurface frame={preview.raster} label={'Página '+(pageIndex+1)}/>
             {objects.map(o => (
               <button
                 key={o.index}
                 type="button"
                 aria-label={(types[o.type] ?? 'Objeto')+' '+(o.index+1)}
                 aria-pressed={selectedIndices.includes(o.index)}
+                disabled={!model.ready}
                 title={o.type===1&&o.text&&o.horizontal&&!/[\r\n]/.test(o.text)?(paragraphMode?'Doble clic para editar párrafo':'Doble clic para editar texto'):(types[o.type] ?? 'Objeto')+(o.text ? ': '+o.text.slice(0,80) : '')}
-                onClick={event => { event.stopPropagation(); if(busy)return; if(event.ctrlKey||event.metaKey)setSelection(toggleObjectSelection(selectedIndices,o.index)); else if(event.detail===0)select(o.index) }}
+                onClick={event => { event.stopPropagation(); if(objectBusy)return; if(event.ctrlKey||event.metaKey)setSelection(toggleObjectSelection(selectedIndices,o.index)); else if(event.detail===0)select(o.index) }}
                 onDoubleClick={e=>beginText(e,o)}
                 onPointerDown={e=>startDrag(e,o)}
                 onPointerMove={moveDrag}
@@ -226,7 +229,7 @@ export function EditStage({ model, pageCount, busy, canDelete, onDelete }: { mod
                 onPointerCancel={cancelDrag}
                 onLostPointerCapture={()=>{if(drag.current?.index===o.index)cancelDrag()}}
                 className={'absolute border focus-visible:outline-2 focus-visible:outline-stamp '+(selectedIndices.includes(o.index) ? 'border-stamp bg-stamp/15' : 'border-transparent hover:border-stamp hover:bg-stamp/10')}
-                style={{ left:o.rect[0]*100+'%',top:o.rect[1]*100+'%',width:Math.max(.2,o.rect[2]*100)+'%',height:Math.max(.2,o.rect[3]*100)+'%',touchAction:'none',cursor:!busy&&!preview.protected&&[1,2,3].includes(o.type)?'move':'default',transform:undefined }}
+                style={{ left:o.rect[0]*100+'%',top:o.rect[1]*100+'%',width:Math.max(.2,o.rect[2]*100)+'%',height:Math.max(.2,o.rect[3]*100)+'%',touchAction:'none',cursor:!objectBusy&&!preview.protected&&[1,2,3].includes(o.type)?'move':'default',transform:undefined }}
               />
             ))}
             {offset&&ghosts.map((ghost,i)=><div key={ghost.index} aria-hidden="true" className="pointer-events-none absolute z-30 border-2 border-dashed border-stamp bg-stamp/10" style={{left:ghost.rect[0]*100+'%',top:ghost.rect[1]*100+'%',width:Math.max(.2,ghost.rect[2]*100)+'%',height:Math.max(.2,ghost.rect[3]*100)+'%',transform:'translate('+offset.x+'px,'+offset.y+'px)'}}>{offset.duplicate&&i===0&&<span className="absolute -right-2 -top-2 grid h-5 w-5 place-items-center rounded-full bg-stamp text-xs font-bold text-white">+</span>}</div>)}
@@ -244,8 +247,10 @@ export function EditStage({ model, pageCount, busy, canDelete, onDelete }: { mod
 
 export function EditDesk({ model, busy }: { model: EditInspectionModel; busy: boolean }) {
   const { preview, selected, selectedIndices, select, setSelection, error } = model
+  const locked=busy||!model.ready
   return (
     <div className="space-y-4">
+      {error&&preview&&<p role="alert" className="rounded-lg border border-note-line bg-note-bg p-3 text-sm text-note">No se pudo actualizar la vista. Se muestra la revisión anterior; puedes deshacer el cambio o cambiar de página. {error}</p>}
       {model.editError && <p role="alert" className="rounded-lg border border-note-line bg-note-bg p-3 text-sm text-note">{model.editError}</p>}
       {preview?.protected && <p className="text-sm text-note">PDF protegido: solo inspección.</p>}
       <section>
@@ -255,7 +260,7 @@ export function EditDesk({ model, busy }: { model: EditInspectionModel; busy: bo
             <p className="font-medium">{selectedIndices.length} objetos seleccionados</p>
             <p className="text-xs text-muted">Puedes moverlos, duplicarlos o eliminarlos como conjunto. Selecciona un solo objeto para editar sus propiedades.</p>
             {preview?.objects.some(o=>selectedIndices.includes(o.index)&&(![1,2,3].includes(o.type)||(o.type===1&&o.embedded&&!permitsFontEditing(o.fontInfo))))&&<p className="text-xs text-stamp">La selección contiene objetos de solo lectura. Quítalos con Ctrl + clic antes de mover o duplicar.</p>}
-            <button type="button" className={button} disabled={busy} onClick={()=>setSelection([])}>Deseleccionar</button>
+            <button type="button" className={button} disabled={locked} onClick={()=>setSelection([])}>Deseleccionar</button>
           </div>
         ) : selected && !preview?.imageOnly ? (
           <div className="mt-2 space-y-3 text-sm">
@@ -270,7 +275,7 @@ export function EditDesk({ model, busy }: { model: EditInspectionModel; busy: bo
 
               {selected.color && <div><dt className="text-xs text-muted">Relleno</dt><dd className="flex items-center gap-2"><span className="inline-block h-4 w-4 rounded border border-line" style={{background:selected.color}}/>{selected.color}</dd></div>}
             </dl>
-            <ObjectControls key={preview?.url+'-'+selected.index} object={selected} model={model} disabled={busy||!!preview?.protected} />
+            <ObjectControls key={preview?.frameId+'-'+selected.index} object={selected} model={model} disabled={locked||!!preview?.protected} />
           </div>
         ) : <p className="mt-2 text-sm text-muted">Selecciona un elemento en el lienzo o en la lista.</p>}
       </section>
@@ -289,7 +294,7 @@ export function EditDesk({ model, busy }: { model: EditInspectionModel; busy: bo
                       type="button"
                       aria-pressed={selectedIndices.includes(o.index)}
                       className={'block w-full truncate rounded-lg px-3 py-2 text-left text-sm '+(selectedIndices.includes(o.index)?'bg-stamp text-white':'bg-well hover:bg-raise')}
-                      disabled={busy}
+                      disabled={locked}
                       onClick={e => e.ctrlKey||e.metaKey?setSelection(toggleObjectSelection(selectedIndices,o.index)):select(o.index)}
                       title={o.text}
                     >{o.index+1}. {types[o.type] ?? 'Objeto'}{o.text ? ' · '+o.text : ''}</button>

@@ -1,12 +1,12 @@
 {
   "name": "documentos",
   "private": true,
-  "version": "0.2.22",
+  "version": "0.2.23",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "check": "node --experimental-strip-types scripts/check.ts && node --experimental-strip-types scripts/check-editor.ts && node --experimental-strip-types scripts/check-convert.ts",
+    "check": "node --experimental-strip-types scripts/check.ts && node --experimental-strip-types scripts/check-editor.ts && node --experimental-strip-types scripts/check-convert.ts && node --experimental-strip-types scripts/check-raster-delta.ts",
     "start": "npm run build && vite preview --open"
   },
   "dependencies": {
