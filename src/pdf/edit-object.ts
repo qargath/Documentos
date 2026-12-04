@@ -1,4 +1,4 @@
-import { analyzeFont, permitsFontEditing } from './font-engine.ts'
+import { analyzeFont, permitsFontEditing, buildTextEncoding } from './font-engine.ts'
 import { missingFontCharacters } from './edit-fonts.ts'
 import { inspectLoadedPage, inspectPage, readIsolatedText, readBytes, readEmbeddedFont, withDocumentPage, withMemory, writeBytes, type Engine, type PdfObject } from './edit-inspection.ts'
 
@@ -113,7 +113,153 @@ function verifyDuplicate(source:PdfObject,copy:PdfObject|undefined,dx:number,dy:
   if(source.pixels)ensure(copy.pixels?.[0]===source.pixels[0]&&copy.pixels?.[1]===source.pixels[1],'No se pudo verificar la imagen duplicada.')
 }
 
+type TextEdit=Extract<EditAction,{kind:'text'}>
+export type TextEditResult={bytes:Uint8Array;strategy:'native'|'reencoded'|'substitute';font?:string}
+type ReplacementStrategy='reencoded'|'substitute'
+
+function standardReplacementFont(e:Engine,font:number,item:PdfObject):string {
+  const flags=e.FPDFFont_GetFlags(font)
+  const weight=e.FPDFFont_GetWeight(font)
+  const name=[item.font,item.fontInfo?.family,item.fontInfo?.postscriptName].filter(Boolean).join(' ')
+  const mono=(flags>=0&&!!(flags&1))||/courier|mono|consolas/i.test(name)
+  const serif=!mono&&((flags>=0&&!!(flags&2))||/times|georgia|garamond|serif|cambria/i.test(name))
+  const bold=weight>=600||(flags>=0&&!!(flags&262144))||/bold|heavy|black|demi/i.test(name)
+  const italic=(flags>=0&&!!(flags&64))||/italic|oblique/i.test(name)
+  if(serif)return bold?(italic?'Times-BoldItalic':'Times-Bold'):(italic?'Times-Italic':'Times-Roman')
+  const family=mono?'Courier':'Helvetica'
+  return family+(bold?(italic?'-BoldOblique':'-Bold'):(italic?'-Oblique':''))
+}
+
+// Start every fallback from the untouched working bytes. Replace the native
+// object at the same stacking index; never paint over or retain the old text.
+export function replaceTextObject(e:Engine,bytes:Uint8Array,pageIndex:number,action:TextEdit,strategy:ReplacementStrategy):TextEditResult {
+  let original:ReturnType<typeof inspectLoadedPage>|undefined
+  let pageCount=0
+  let selectedFont:string|undefined
+  const output=withDocumentPage(e,bytes,pageIndex,(doc,page)=>{
+    const info=inspectLoadedPage(e,doc,page)
+    original=info;pageCount=e.FPDF_GetPageCount(doc)
+    ensure(!info.protected&&!info.imageOnly,'Esta página no admite edición.')
+    const item=info.objects.find(o=>o.index===action.index)
+    ensure(item?.type===1&&item.matrix&&item.size&&Number.isFinite(item.size)&&item.size>0,'No se pudo identificar la geometría del texto.')
+    ensure(action.text.trim()&&action.text.length<=10000&&!/[\r\n\u0000]/.test(action.text),'Introduce texto válido de una sola línea.')
+    ensure(!item.embedded||permitsFontEditing(item.fontInfo),'La fuente incrustada no autoriza la edición.')
+    // Text rendering modes 4–7 change the clip of subsequent objects. Do not
+    // reconstruct them without the original graphics state.
+    ensure(item.renderMode!==undefined&&item.renderMode>=0&&item.renderMode<=3,'El texto utiliza un recorte gráfico especial.')
+    const old=e.FPDFPage_GetObject(page,action.index)
+    ensure(old,'El objeto ya no existe.')
+    const clip=e.FPDFPageObj_GetClipPath(old)
+    ensure(!clip||e.FPDFClipPath_CountPaths(clip)<=0,'El texto tiene un recorte gráfico que no se puede reproducir.')
+    const sourceFont=e.FPDFTextObj_GetFont(old)
+    ensure(sourceFont,'No se identificó la fuente original.')
+    let font=0
+    let codes:number[]|undefined
+    if(strategy==='reencoded'){
+      const data=readEmbeddedFont(e,sourceFont)
+      const encoding=data&&buildTextEncoding(data,action.text)
+      ensure(data&&encoding,'La fuente original no contiene todos los glifos Unicode necesarios.')
+      codes=encoding.codes
+      font=withMemory(e,data.length,p=>{
+        writeBytes(e,p,data)
+        return withMemory(e,encoding.cidToGid.length,q=>{
+          writeBytes(e,q,encoding.cidToGid)
+          return e.FPDFText_LoadCidType2Font(doc,p,data.length,encoding.cmap,q,encoding.cidToGid.length)
+        })
+      })
+      selectedFont=item.fontInfo?.family??item.font
+    }else{
+      selectedFont=standardReplacementFont(e,sourceFont,item)
+      font=e.FPDFText_LoadStandardFont(doc,selectedFont)
+    }
+    ensure(font,'No se pudo cargar una fuente editable.')
+    let replacement=0
+    let inserted=false
+    try{
+      replacement=e.FPDFPageObj_CreateTextObj(doc,font,item.size)
+      ensure(replacement,'No se pudo crear el objeto de texto.')
+      if(codes){
+        const values=codes
+        withMemory(e,values.length*4,p=>{
+          values.forEach((code,i)=>e.pdfium.setValue(p+i*4,code,'i32'))
+          ensure(e.FPDFText_SetCharcodes(replacement,p,values.length),'No se pudo codificar el texto reconstruido.')
+        })
+      }else withMemory(e,(action.text.length+1)*2,p=>{
+        e.pdfium.stringToUTF16(action.text,p,(action.text.length+1)*2)
+        ensure(e.FPDFText_SetText(replacement,p),'No se pudo codificar el texto con la fuente alternativa.')
+      })
+      const matrix=item.matrix
+      withMemory(e,24,p=>{
+        matrix.forEach((v,i)=>e.pdfium.setValue(p+i*4,v,'float'))
+        ensure(e.FPDFPageObj_SetMatrix(replacement,p),'No se pudo conservar la posición del texto.')
+      })
+      ensure(e.FPDFTextObj_SetTextRenderMode(replacement,item.renderMode),'No se pudo conservar el modo de texto.')
+      if(item.color){
+        const [r,g,b]=rgb(item.color)
+        ensure(e.FPDFPageObj_SetFillColor(replacement,r,g,b,item.alpha??255),'No se pudo conservar el relleno.')
+      }
+      if(item.stroke){
+        const [r,g,b]=rgb(item.stroke)
+        ensure(e.FPDFPageObj_SetStrokeColor(replacement,r,g,b,item.strokeAlpha??255),'No se pudo conservar el contorno.')
+      }
+      if(item.strokeWidth!==undefined)ensure(e.FPDFPageObj_SetStrokeWidth(replacement,item.strokeWidth),'No se pudo conservar el grosor.')
+      if(item.stroked){
+        const cap=e.FPDFPageObj_GetLineCap(old),join=e.FPDFPageObj_GetLineJoin(old)
+        if(cap>=0)ensure(e.FPDFPageObj_SetLineCap(replacement,cap),'No se pudo conservar el extremo del contorno.')
+        if(join>=0)ensure(e.FPDFPageObj_SetLineJoin(replacement,join),'No se pudo conservar la unión del contorno.')
+      }
+      ensure(e.FPDFPage_RemoveObject(page,old),'No se pudo retirar el texto anterior.')
+      e.FPDFPageObj_Destroy(old)
+      ensure(e.FPDFPage_InsertObjectAtIndex(page,replacement,action.index),'No se pudo insertar el texto en su posición original.')
+      inserted=true
+      ensure(e.FPDFPage_GenerateContent(page),'No se pudo regenerar la página.')
+      return saveDocument(e,doc)
+    }finally{
+      if(replacement&&!inserted)e.FPDFPageObj_Destroy(replacement)
+      e.FPDFFont_Close(font)
+    }
+  })
+  ensure(original,'No se pudo verificar el documento original.')
+  const before=original,after=inspectPage(e,output,pageIndex)
+  ensure(after.total===before.total,'La sustitución alteró la cantidad de objetos.')
+  withDocumentPage(e,output,pageIndex,(doc,_page)=>ensure(e.FPDF_GetPageCount(doc)===pageCount,'La sustitución alteró la cantidad de páginas.'))
+  const newObject=after.objects.find(o=>o.index===action.index)
+  const oldObject=before.objects.find(o=>o.index===action.index)!
+  ensure(newObject?.type===1&&newObject.matrix&&oldObject.matrix,'No se pudo verificar el nuevo texto.')
+  ensure(newObject.matrix.every((v,i)=>Math.abs(v-oldObject.matrix![i])<.1),'La sustitución alteró la matriz del texto.')
+  ensure(Math.abs((newObject.size??0)-(oldObject.size??0))<.01,'La sustitución alteró el tamaño de letra.')
+  ensure(readIsolatedText(e,output,pageIndex,action.index)===action.text,'La fuente nueva no pudo representar el texto completo.')
+  if(strategy==='reencoded')ensure(newObject.embedded,'No se pudo conservar la fuente incrustada.')
+  for(const item of before.objects){
+    if(item.index===action.index)continue
+    const retained=after.objects.find(o=>o.index===item.index)
+    verifyDuplicate(item,retained,0,0)
+    if(item.type===1&&item.text!==retained?.text)ensure(readIsolatedText(e,bytes,pageIndex,item.index)===readIsolatedText(e,output,pageIndex,item.index),'La sustitución afectó otro texto.')
+  }
+  return {bytes:output,strategy,font:selectedFont}
+}
+
+export function editTextWithFallback(e:Engine,bytes:Uint8Array,pageIndex:number,action:TextEdit):TextEditResult {
+  // Validate eligibility before attempting fallbacks, so a protected page or
+  // forbidden font cannot be unlocked by the replacement route.
+  const info=inspectPage(e,bytes,pageIndex)
+  const item=info.objects.find(o=>o.index===action.index)
+  ensure(!info.protected&&!info.imageOnly&&item?.type===1,'Esta página u objeto no admite edición.')
+  ensure(!item.embedded||permitsFontEditing(item.fontInfo),'La fuente incrustada no autoriza la edición.')
+  ensure(action.text.trim()&&action.text.length<=10000&&!/[\r\n\u0000]/.test(action.text),'Introduce texto válido de una sola línea.')
+  try{return {bytes:editObjectNative(e,bytes,pageIndex,action),strategy:'native'}}
+  catch{/* Retry from the original working bytes, not the failed output. */}
+  if(item.embedded)try{return replaceTextObject(e,bytes,pageIndex,action,'reencoded')}
+  catch{/* The original subset may lack the requested glyphs. */}
+  try{return replaceTextObject(e,bytes,pageIndex,action,'substitute')}
+  catch(error){throw new Error('No se pudo reconstruir este texto como objeto editable: '+(error instanceof Error?error.message:String(error))+' El borrador sigue disponible.')}
+}
+
 export function editObject(e:Engine,bytes:Uint8Array,pageIndex:number,action:EditAction):Uint8Array {
+  return action.kind==='text'?editTextWithFallback(e,bytes,pageIndex,action).bytes:editObjectNative(e,bytes,pageIndex,action)
+}
+
+function editObjectNative(e:Engine,bytes:Uint8Array,pageIndex:number,action:EditAction):Uint8Array {
   let original:PdfObject|undefined
   let originalTotal=0
   let originalPages=0

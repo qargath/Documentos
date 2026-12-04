@@ -10,7 +10,7 @@ import { missingFontCharacters } from '../src/pdf/edit-fonts.ts'
 import { createInspectionEngine, inspectPage, readIsolatedText, withDocumentPage } from '../src/pdf/edit-inspection.ts'
 import { openWorkingPage, materializeRevisions, pageWorkingKey } from '../src/pdf/page-cache.ts'
 import { mergePdfs } from '../src/pdf/merge.ts'
-import { editObject, editSelection, deleteSelection, prepareTextDraft } from '../src/pdf/edit-object.ts'
+import { editObject, editTextWithFallback, replaceTextObject, editSelection, deleteSelection, prepareTextDraft } from '../src/pdf/edit-object.ts'
 
 // Regression: the editor must not depend on removed PDF.js viewport methods.
 assert.deepEqual(viewportRectangle([10,20,30,40],[1,0,0,-1,0,100],100,100),[.1,.6,.2,.2])
@@ -417,3 +417,22 @@ assert.throws(()=>deleteSelection(engine,withImage,0,{kind:'deleteSelection',ind
 assert.throws(()=>deleteSelection(engine,withImage,0,{kind:'deleteSelection',indices:[]}),/Selección/)
 assert.deepEqual(withImage,imageBefore)
 console.log('eliminación individual y múltiple, objetos restantes y original inmutable ok')
+
+
+// Force the real reconstruction route independently from the normal mutation.
+// The old object must disappear, the replacement must remain native text,
+// and unrelated objects must retain their index and geometry.
+const fallbackBefore=inspectPage(engine,withImage,0)
+const forced=replaceTextObject(engine,withImage,0,{kind:'text',index:text.index,text:'POETA PEDRO PRADO'},'substitute')
+assert.equal(forced.strategy,'substitute')
+assert.equal(readIsolatedText(engine,forced.bytes,0,text.index),'POETA PEDRO PRADO')
+const fallbackAfter=inspectPage(engine,forced.bytes,0)
+assert.equal(fallbackAfter.total,fallbackBefore.total)
+assert.equal(fallbackAfter.objects[text.index].type,1)
+assert.deepEqual(fallbackAfter.objects[text.index].matrix,fallbackBefore.objects[text.index].matrix)
+assert.deepEqual(fallbackAfter.objects[vector.index].bounds,fallbackBefore.objects[vector.index].bounds)
+assert.deepEqual(fallbackAfter.objects[im.index].bounds,fallbackBefore.objects[im.index].bounds)
+assert.deepEqual(inspectPage(engine,forced.bytes,1),inspectPage(engine,withImage,1))
+assert.deepEqual(withImage,imageBefore)
+assert.equal(readIsolatedText(engine,editTextWithFallback(engine,forced.bytes,0,{kind:'text',index:text.index,text:'Árbol, niño y corazón'}).bytes,0,text.index),'Árbol, niño y corazón')
+console.log('reemplazo nativo de texto y fuente alternativa editable ok')

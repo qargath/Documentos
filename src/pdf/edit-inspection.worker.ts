@@ -1,6 +1,6 @@
 import wasmUrl from '@embedpdf/pdfium/pdfium.wasm?url'
 import { createInspectionEngine, inspectPage } from './edit-inspection'
-import { editObject, editSelection, deleteSelection, prepareTextDraft, type EditRequest } from './edit-object'
+import { editObject, editTextWithFallback, editSelection, deleteSelection, prepareTextDraft, type EditRequest } from './edit-object'
 
 let engine: ReturnType<typeof createInspectionEngine> | undefined
 self.addEventListener('message', async (event: MessageEvent<{ id: number; bytes: Uint8Array; pageIndex: number; action?: EditRequest; draftIndex?: number }>) => {
@@ -12,6 +12,10 @@ self.addEventListener('message', async (event: MessageEvent<{ id: number; bytes:
     }).then(createInspectionEngine)
     const instance = await engine
     if (draftIndex !== undefined) self.postMessage({id,draft:prepareTextDraft(instance,bytes,pageIndex,draftIndex)})
+    else if(action?.kind==='text') {
+      const result=editTextWithFallback(instance,bytes,pageIndex,action)
+      self.postMessage({id,bytes:result.bytes,strategy:result.strategy,font:result.font})
+    }
     else if (action) self.postMessage({ id, bytes: action.kind==='selection'?editSelection(instance,bytes,pageIndex,action):action.kind==='deleteSelection'?deleteSelection(instance,bytes,pageIndex,action):editObject(instance, bytes, pageIndex, action) })
     else self.postMessage({ id, inspection: inspectPage(instance, bytes, pageIndex) })
   } catch (error) {

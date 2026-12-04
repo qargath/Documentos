@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.2.21",
+    "date": "2026-12-04",
+    "title": "Reconstrucción automática del texto PDF",
+    "fixed": [
+      "Si falla la modificación original, el editor reconstruye un objeto de texto nativo con la fuente TrueType incrustada y un mapa CID/Unicode nuevo.",
+      "Si la fuente no contiene los glifos necesarios, intenta automáticamente una fuente estándar de familia y estilo equivalentes. El historial indica la recodificación o sustitución.",
+      "Se conserva el índice de apilamiento, la matriz, el tamaño y los colores; el texto anterior se retira y la operación sigue siendo una sola revisión reversible. No se rasteriza ni se oculta texto bajo una superposición."
+    ]
+  },
+  {
     "version": "0.2.20",
     "date": "2026-12-04",
     "title": "Validación de texto editado por objeto",

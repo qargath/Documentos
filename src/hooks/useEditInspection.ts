@@ -187,10 +187,10 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
     setMutating(true);setEditError(null)
     let w: Worker | null=null
     try {
-      const result=await new Promise<Uint8Array>((resolve,reject)=>{
+      const result=await new Promise<{bytes:Uint8Array;strategy?:'native'|'reencoded'|'substitute';font?:string}>((resolve,reject)=>{
         w=new Worker(new URL('../pdf/edit-inspection.worker.ts',import.meta.url),{type:'module'})
-        w.onmessage=(event:MessageEvent<{id:number;bytes?:Uint8Array;error?:string}>)=>{
-          if(event.data.bytes) resolve(event.data.bytes)
+        w.onmessage=(event:MessageEvent<{id:number;bytes?:Uint8Array;strategy?:'native'|'reencoded'|'substitute';font?:string;error?:string}>)=>{
+          if(event.data.bytes) resolve({...event.data,bytes:event.data.bytes})
           else reject(new Error(event.data.error??'No se pudo editar el objeto.'))
         }
         w.onerror=event=>reject(new Error(event.message||'Error del motor de edición.'))
@@ -203,7 +203,7 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
         const indices=action.kind==='selection'?(action.duplicate?action.indices.map((_,i)=>preview.total+i):action.indices):action.kind==='duplicate'?[preview.total]:action.kind==='transform'?[action.index]:[]
         pendingSelection.current={pageId:currentId,sourceKey:key,indices}
       }
-      now.onCommit(file,current,result,label,working.isolated)
+      now.onCommit(file,current,result.bytes,result.strategy==='substitute'?label+' · Fuente alternativa: '+(result.font??'estándar'):result.strategy==='reencoded'?label+' · Fuente recodificada':label,working.isolated)
       return true
     } catch(error) {setEditError(error instanceof Error?error.message:String(error)); return false}
     finally {
