@@ -73,7 +73,6 @@ export function describeParagraph(objects:PdfObject[],indices:number[]):Paragrap
   if(!rows.length||rows.some((r,i)=>i>0&&Math.abs(rows[i-1].baseline-r.baseline)<r.size*.45))return null
   const words=readLines(rows)
   if(!words.length)return null
-  const counts=new Map<number,number>()
   // Group equivalent styles across fragments instead of selecting a short
   // bold heading as the paragraph's default.
   const keys=new Map<string,{index:number;count:number}>()
@@ -82,7 +81,6 @@ export function describeParagraph(objects:PdfObject[],indices:number[]):Paragrap
     const k=JSON.stringify([o.font,o.fontInfo?.family,Math.round(em(o)*10),o.color,o.renderMode,o.stroke,o.alpha])
     const group=keys.get(k)??{index:o.index,count:0}
     group.count+=w.text.length;keys.set(k,group)
-    counts.set(w.style,(counts.get(w.style)??0)+w.text.length)
   }
   const dominant=[...keys.values()].sort((a,b)=>b.count-a.count)[0].index
   const l=Math.min(...rows.map(r=>r.left)),r=Math.max(...rows.map(r=>r.right)),size=median(chosen.map(em))

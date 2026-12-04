@@ -1,4 +1,5 @@
 import { analyzeFont, permitsFontEditing, buildTextEncoding } from './font-engine.ts'
+import { describeParagraph, layoutParagraph, styleWords, type ParagraphEdit } from './paragraph.ts'
 import { missingFontCharacters } from './edit-fonts.ts'
 import { inspectLoadedPage, inspectPage, readIsolatedText, readBytes, readEmbeddedFont, withDocumentPage, withMemory, writeBytes, type Engine, type PdfObject } from './edit-inspection.ts'
 
@@ -14,7 +15,7 @@ export type EditAction =
 
 export type SelectionEdit = {kind:'selection';indices:number[];dx:number;dy:number;duplicate:boolean}
 export type DeleteSelectionEdit = {kind:'deleteSelection';indices:number[]}
-export type EditRequest = EditAction | SelectionEdit | DeleteSelectionEdit
+export type EditRequest = EditAction | SelectionEdit | DeleteSelectionEdit | ParagraphEdit
 
 function ensure(ok:unknown,message:string): asserts ok {
   if(!ok) throw new Error(message)
@@ -258,6 +259,199 @@ export function editTextWithFallback(e:Engine,bytes:Uint8Array,pageIndex:number,
   catch{/* The original subset may lack the requested glyphs. */}
   try{return replaceTextObject(e,bytes,pageIndex,action,'substitute')}
   catch(error){throw new Error('No se pudo reconstruir este texto como objeto editable: '+(error instanceof Error?error.message:String(error))+' El borrador sigue disponible.')}
+}
+
+type ParagraphFont={handle:number;source:PdfObject;codes?:Map<string,number>}
+type ParagraphResult={bytes:Uint8Array;substitutions:string[]}
+function paragraphAttempt(e:Engine,bytes:Uint8Array,pageIndex:number,action:ParagraphEdit,forceStandard:boolean):ParagraphResult{
+  const ids=new Set(action.indices)
+  let before:ReturnType<typeof inspectLoadedPage>|undefined
+  let expected:{text:string;x:number;y:number}[]=[]
+  let pageCount=0
+  const substitutions=new Set<string>()
+  const output=withDocumentPage(e,bytes,pageIndex,(doc,page)=>{
+    const info=inspectLoadedPage(e,doc,page)
+    before=info;pageCount=e.FPDF_GetPageCount(doc)
+    ensure(!info.protected&&!info.imageOnly,'Esta página no admite edición.')
+    const block=describeParagraph(info.objects,action.indices)
+    ensure(block,'Selecciona únicamente objetos de texto horizontal del mismo bloque.')
+    ensure(action.text.trim()&&action.text.length<=20000&&!/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(action.text),'Introduce texto válido.')
+    ensure(Number.isFinite(action.width)&&action.width>=block.size&&action.width<=14400&&Number.isFinite(action.leading)&&action.leading>=block.size*.6&&action.leading<=500,'Ancho o interlineado no válido.')
+    const words=styleWords(block.words,action.text,block.dominant)
+    ensure(words.length>0&&words.length<=3000,'El párrafo admite hasta 3000 palabras.')
+    // Resolve equivalent source styles before loading font programs.
+    const groups=new Map<string,{source:PdfObject;sourceFont:number;text:Set<string>;indices:number[]}>()
+    const styleKeys=new Map<number,string>()
+    for(const index of block.indices){
+      const o=info.objects.find(item=>item.index===index)!
+      const handle=e.FPDFPage_GetObject(page,index)
+      const clip=e.FPDFPageObj_GetClipPath(handle)
+      ensure(!clip||e.FPDFClipPath_CountPaths(clip)<=0,'El bloque contiene texto con recortes gráficos especiales.')
+      const sourceFont=e.FPDFTextObj_GetFont(handle)
+      ensure(sourceFont,'No se identificó una fuente del párrafo.')
+      const k=JSON.stringify([sourceFont,o.size,o.matrix?.slice(0,4),o.color,o.alpha,o.stroke,o.strokeAlpha,o.strokeWidth,o.renderMode])
+      let group=groups.get(k)
+      if(!group){group={source:o,sourceFont,text:new Set([' ']),indices:[]};groups.set(k,group)}
+      group.indices.push(index);styleKeys.set(index,k)
+    }
+    for(const word of words){const group=groups.get(styleKeys.get(word.style)!)!;for(const c of word.text)group.text.add(c)}
+    const fonts=new Map<string,ParagraphFont>()
+    const loaded:number[]=[]
+    const handles:number[]=[]
+    const attached=new Set<number>()
+    try{
+      for(const [key,group] of groups){
+        if(!words.some(w=>styleKeys.get(w.style)===key))continue
+        const {source,sourceFont}=group
+        let font=0,codes:Map<string,number>|undefined
+        if(!forceStandard&&source.embedded){
+          const data=readEmbeddedFont(e,sourceFont)
+          const chars=[...group.text].join('')
+          const encoding=data&&buildTextEncoding(data,chars)
+          if(data&&encoding){
+            const enc=encoding
+            font=withMemory(e,data.length,p=>{
+              writeBytes(e,p,data)
+              return withMemory(e,enc.cidToGid.length,q=>{
+                writeBytes(e,q,enc.cidToGid)
+                return e.FPDFText_LoadCidType2Font(doc,p,data.length,enc.cmap,q,enc.cidToGid.length)
+              })
+            })
+            if(font)codes=new Map([...chars].map((c,i)=>[c,enc.codes[i]]))
+          }
+        }
+        if(!font){
+          const name=standardReplacementFont(e,sourceFont,source)
+          font=e.FPDFText_LoadStandardFont(doc,name)
+          if(source.embedded||source.font!==name)substitutions.add(name)
+        }
+        ensure(font,'No se pudo cargar una fuente del párrafo.')
+        loaded.push(font)
+        fonts.set(key,{handle:font,source,codes})
+      }
+      const widthCache=new Map<string,number>()
+      function measure(text:string,key:string){
+        const style=fonts.get(key)!
+        let width=0
+        for(const c of text){
+          const cacheKey=key+'|'+c
+          let w=widthCache.get(cacheKey)
+          if(w===undefined){
+            const cp=c.codePointAt(0)!
+            w=withMemory(e,4,p=>{
+              ensure(e.FPDFFont_GetGlyphWidth(style.handle,cp,style.source.size!,p),'No se pudo medir un carácter.')
+              return e.pdfium.getValue(p,'float')*style.source.matrix![0]
+            })
+            ensure(Number.isFinite(w)&&w>=0,'No se pudo medir un carácter.')
+            widthCache.set(cacheKey,w)
+          }
+          width+=w
+        }
+        return width
+      }
+      const measured=words.map(w=>{const key=styleKeys.get(w.style)!;return {...w,width:measure(w.text,key),space:measure(' ',key)}})
+      const placed=layoutParagraph(measured,block.left,block.top,action.width,action.leading,action.alignment)
+      // Combine contiguous words with the same style when the inter-word
+      // spacing is natural. Justified lines retain exact positioned runs.
+      const runs:{text:string;x:number;y:number;end:number;space:number;key:string}[]=[]
+      for(const word of placed){
+        const key=styleKeys.get(word.style)!,last=runs[runs.length-1]
+        if(last&&last.key===key&&last.y===word.y&&Math.abs(last.end+last.space-word.x)<.01){last.text+=' '+word.text;last.end=word.x+word.width;last.space=word.space}
+        else runs.push({text:word.text,x:word.x,y:word.y,end:word.x+word.width,space:word.space,key})
+      }
+      expected=runs.map(({text,x,y})=>({text,x,y}))
+      const boundsOf=(h:number)=>withMemory(e,16,p=>{
+        ensure(e.FPDFPageObj_GetBounds(h,p,p+4,p+8,p+12),'No se pudo medir el bloque nuevo.')
+        return [0,4,8,12].map(n=>e.pdfium.getValue(p+n,'float'))
+      })
+      const pageBounds=withMemory(e,16,p=>{
+        if(e.FPDFPage_GetCropBox(page,p,p+4,p+8,p+12))return [0,4,8,12].map(n=>e.pdfium.getValue(p+n,'float'))
+        if(e.FPDFPage_GetMediaBox(page,p,p+4,p+8,p+12))return [0,4,8,12].map(n=>e.pdfium.getValue(p+n,'float'))
+        return [0,0,e.FPDF_GetPageWidthF(page),e.FPDF_GetPageHeightF(page)]
+      })
+      for(const run of runs){
+        const style=fonts.get(run.key)!,o=style.source
+        const handle=e.FPDFPageObj_CreateTextObj(doc,style.handle,o.size!)
+        ensure(handle,'No se pudo crear una línea de texto.')
+        handles.push(handle)
+        if(style.codes){
+          const codes=[...run.text].map(c=>style.codes!.get(c)!)
+          withMemory(e,codes.length*4,p=>{
+            codes.forEach((code,i)=>e.pdfium.setValue(p+i*4,code,'i32'))
+            ensure(e.FPDFText_SetCharcodes(handle,p,codes.length),'No se pudo codificar el texto.')
+          })
+        }else withMemory(e,(run.text.length+1)*2,p=>{
+          e.pdfium.stringToUTF16(run.text,p,(run.text.length+1)*2)
+          ensure(e.FPDFText_SetText(handle,p),'No se pudo codificar el texto.')
+        })
+        withMemory(e,24,p=>{
+          const m=o.matrix!
+          ;[m[0],0,0,m[3],run.x,run.y].forEach((v,i)=>e.pdfium.setValue(p+i*4,v,'float'))
+          ensure(e.FPDFPageObj_SetMatrix(handle,p),'No se pudo colocar la línea.')
+        })
+        ensure(e.FPDFTextObj_SetTextRenderMode(handle,o.renderMode??0),'No se pudo reproducir el estilo.')
+        if(o.color){const [r,g,b]=rgb(o.color);ensure(e.FPDFPageObj_SetFillColor(handle,r,g,b,o.alpha??255),'No se pudo reproducir el relleno.')}
+        if(o.stroke){const [r,g,b]=rgb(o.stroke);ensure(e.FPDFPageObj_SetStrokeColor(handle,r,g,b,o.strokeAlpha??255),'No se pudo reproducir el contorno.')}
+        if(o.strokeWidth!==undefined)ensure(e.FPDFPageObj_SetStrokeWidth(handle,o.strokeWidth),'No se pudo reproducir el grosor.')
+        const b=boundsOf(handle)
+        ensure(b.every(Number.isFinite)&&b[0]>=pageBounds[0]-1&&b[1]>=pageBounds[1]-1&&b[2]<=pageBounds[2]+1&&b[3]<=pageBounds[3]+1,'El párrafo excede el área de la página. Reduce su ancho o interlineado.')
+        if(!action.allowOverlap){
+          for(const other of info.objects){
+            if(ids.has(other.index)||other.type!==1&&other.type!==3)continue
+            const q=other.bounds
+            if(Math.min(b[2],q[2])-Math.max(b[0],q[0])>1&&Math.min(b[3],q[3])-Math.max(b[1],q[1])>1)throw Error('El texto nuevo se superpone a otro objeto. Ajusta ancho/interlineado o permite la superposición.')
+          }
+        }
+      }
+      const index=block.indices[0]
+      for(const oldIndex of block.indices.slice().reverse()){
+        const old=e.FPDFPage_GetObject(page,oldIndex)
+        ensure(old&&e.FPDFPage_RemoveObject(page,old),'No se pudo retirar el texto anterior.')
+        e.FPDFPageObj_Destroy(old)
+      }
+      for(let i=0;i<handles.length;i++){
+        const handle=handles[i]
+        ensure(e.FPDFPage_InsertObjectAtIndex(page,handle,index+i),'No se pudo insertar el párrafo.')
+        attached.add(handle)
+      }
+      ensure(e.FPDFPage_GenerateContent(page),'No se pudo regenerar la página.')
+      return saveDocument(e,doc)
+    }finally{
+      for(const handle of handles)if(!attached.has(handle))e.FPDFPageObj_Destroy(handle)
+      for(const font of loaded)e.FPDFFont_Close(font)
+    }
+  })
+  ensure(before,'No se pudo verificar la página original.')
+  const after=inspectPage(e,output,pageIndex)
+  ensure(after.total===before.total-ids.size+expected.length,'La estructura del párrafo cambió inesperadamente.')
+  withDocumentPage(e,output,pageIndex,(doc,_page)=>ensure(e.FPDF_GetPageCount(doc)===pageCount,'Cambió la cantidad de páginas.'))
+  const first=Math.min(...ids)
+  for(let i=0;i<expected.length;i++){
+    const item=after.objects.find(o=>o.index===first+i),want=expected[i]
+    ensure(item?.type===1&&item.matrix&&Math.abs(item.matrix[4]-want.x)<.1&&Math.abs(item.matrix[5]-want.y)<.1,'No se pudo verificar la posición de una línea.')
+    // Verify each emitted text run independently of nearby words.
+    ensure(readIsolatedText(e,output,pageIndex,first+i)===want.text,'La fuente no pudo representar una parte del párrafo.')
+  }
+  let removed=0
+  const sorted=[...ids].sort((a,b)=>a-b)
+  for(const item of before.objects){
+    while(removed<sorted.length&&sorted[removed]<item.index)removed++
+    if(ids.has(item.index))continue
+    const index=item.index-removed+(item.index>first?expected.length:0)
+    const retained=after.objects.find(o=>o.index===index)
+    verifyDuplicate(item,retained,0,0)
+    if(item.type===1&&item.text!==retained?.text)ensure(readIsolatedText(e,bytes,pageIndex,item.index)===readIsolatedText(e,output,pageIndex,index),'La edición afectó texto de otro bloque.')
+  }
+  return {bytes:output,substitutions:[...substitutions]}
+}
+
+export function editParagraph(e:Engine,bytes:Uint8Array,pageIndex:number,action:ParagraphEdit):ParagraphResult{
+  try{return paragraphAttempt(e,bytes,pageIndex,action,false)}
+  catch(error){
+    // Geometry and selection failures must not trigger a font substitution.
+    if(error instanceof Error&&/superpone|excede el área|Ancho o interlineado|supera el ancho|recortes|no admite edición|Selecciona únicamente/.test(error.message))throw error
+    return paragraphAttempt(e,bytes,pageIndex,action,true)
+  }
 }
 
 export function editObject(e:Engine,bytes:Uint8Array,pageIndex:number,action:EditAction):Uint8Array {
