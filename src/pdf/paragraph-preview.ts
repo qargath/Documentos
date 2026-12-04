@@ -12,7 +12,7 @@ export function paragraphPreviewCrop(before:Pick<PdfObject,'bounds'>[],after:Pic
   const padding=12
   const x=Math.max(0,Math.min(width-1,Math.floor(Math.min(...rectangles.map(r=>r[0]*width)))-padding))
   const y=Math.max(0,Math.min(height-1,Math.floor(Math.min(...rectangles.map(r=>r[1]*height)))-padding))
-  const right=Math.min(width,Math.max(x+1,Math.ceil(Math.max(...rectangles.map(r=>(r[0]+r[2])*width)))+padding))
-  const bottom=Math.min(height,Math.max(y+1,Math.ceil(Math.max(...rectangles.map(r=>(r[1]+r[3])*height)))+padding))
+  const right=Math.min(width,Math.max(x+1,Math.ceil(Math.max(...rectangles.map(r=>(r[0]+r[2])*width))-1e-7)+padding))
+  const bottom=Math.min(height,Math.max(y+1,Math.ceil(Math.max(...rectangles.map(r=>(r[1]+r[3])*height))-1e-7)+padding))
   return {x,y,width:right-x,height:bottom-y}
 }
