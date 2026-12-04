@@ -78,7 +78,7 @@ export function describeParagraph(objects:PdfObject[],indices:number[]):Paragrap
   const keys=new Map<string,{index:number;count:number}>()
   for(const w of words){
     const o=chosen.find(o=>o.index===w.style)!
-    const k=JSON.stringify([o.font,o.fontInfo?.family,Math.round(em(o)*10),o.color,o.renderMode,o.stroke,o.alpha])
+    const k=JSON.stringify([o.font,o.fontInfo?.family,o.fontInfo?.postscriptName,Math.round(em(o)*10),o.color,o.renderMode,o.stroke,o.alpha])
     const group=keys.get(k)??{index:o.index,count:0}
     group.count+=w.text.length;keys.set(k,group)
   }

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type PointerEvent, type MouseEvent } from 'react'
 import { fontPermissionLabel, permitsFontEditing } from '../pdf/font-policy'
 import { InlineTextEditor } from './InlineTextEditor'
+import { ParagraphEditor } from './ParagraphEditor'
+import { detectParagraph, describeParagraph, paragraphEligible, type Paragraph } from '../pdf/paragraph'
 import { caretFromGlyphs, viewportDelta, dragMotion, toggleObjectSelection, type DragMotion } from '../pdf/edit-geometry'
 import type { VisualObject, EditInspectionModel } from '../hooks/useEditInspection'
 import { idsInside, marqueeSelection, type Rect } from '../marquee'
@@ -21,6 +23,10 @@ export function EditStage({ model, pageCount, busy, canDelete, onDelete }: { mod
   const latest=useRef(model);latest.current=model
   const [available, setAvailable] = useState(600)
   const [draft,setDraft]=useState<{url:string;object:VisualObject;caret:number}|null>(null)
+  const [paragraphMode,setParagraphMode]=useState(false)
+  const [paragraphDraft,setParagraphDraft]=useState<{url:string;block:Paragraph}|null>(null)
+  const activeParagraph=paragraphDraft&&paragraphDraft.url===preview?.url?paragraphDraft:null
+  useEffect(()=>{if(paragraphDraft&&paragraphDraft.url!==preview?.url){setParagraphDraft(null);model.setDrafting(false)}},[paragraphDraft,preview?.url,model.setDrafting])
   const activeDraft=draft&&draft.url===preview?.url?draft:null
   useEffect(()=>{ if(draft&&draft.url!==preview?.url) {setDraft(null);model.setDrafting(false)} },[draft,preview?.url,model.setDrafting])
   useEffect(() => {
@@ -37,10 +43,22 @@ export function EditStage({ model, pageCount, busy, canDelete, onDelete }: { mod
   const objects = preview && !preview.imageOnly && !activeDraft ? [...preview.objects].sort((a,b) =>
     b.rect[2]*b.rect[3]-a.rect[2]*a.rect[3] || a.index-b.index,
   ) : []
+  function beginParagraph(anchor?:number){
+    if(busy||!preview||preview.protected||preview.imageOnly)return
+    const block=anchor!==undefined?detectParagraph(preview.objects,anchor):selectedIndices.length>1?describeParagraph(preview.objects,selectedIndices):selectedIndices.length===1?detectParagraph(preview.objects,selectedIndices[0]):null
+    if(!block)return
+    cancelDrag();cancelBand(false)
+    setSelection(block.indices)
+    setParagraphDraft({url:preview.url,block})
+    model.setDrafting(true)
+  }
+  function finishParagraph(){setParagraphDraft(null);model.setDrafting(false)}
+  const paragraphReady=!!preview&&!preview.protected&&!preview.imageOnly&&selectedIndices.length>0&&selectedIndices.every(index=>preview.objects.some(o=>o.index===index&&paragraphEligible(o)))
   function beginText(e:MouseEvent<HTMLButtonElement>,o:VisualObject) {
     e.stopPropagation()
     if(e.ctrlKey||e.metaKey||e.altKey||e.shiftKey||busy||!preview||preview.protected||preview.imageOnly||!sheet.current||o.type!==1||!o.text)return
     if(!o.horizontal||/[\r\n]/.test(o.text)||(o.embedded&&!permitsFontEditing(o.fontInfo)))return
+    if(paragraphMode){beginParagraph(o.index);return}
     const rect=sheet.current.getBoundingClientRect()
     const caret=caretFromGlyphs(o.text,o.visualGlyphs??[],(e.clientX-rect.left)/rect.width,(e.clientY-rect.top)/rect.height,o.rect)
     drag.current=null;setOffset(null)
@@ -171,7 +189,12 @@ export function EditStage({ model, pageCount, busy, canDelete, onDelete }: { mod
           <span className="text-sm text-muted">Página {pageIndex+1} de {pageCount}</span>
           <button className={button} type="button" disabled={busy || pageIndex+1 >= pageCount} onClick={() => move(pageIndex+1)} aria-label="Página siguiente"><Icon svg={actionIcons.despues}/></button>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex rounded-lg border border-line bg-well p-0.5" role="group" aria-label="Modo de edición">
+            <button type="button" disabled={busy} aria-pressed={!paragraphMode} className={'rounded-md px-2 py-1.5 text-xs '+(!paragraphMode?'bg-card font-semibold text-stamp shadow-sm':'text-muted')} onClick={()=>setParagraphMode(false)}>Objeto</button>
+            <button type="button" disabled={busy} aria-pressed={paragraphMode} className={'rounded-md px-2 py-1.5 text-xs '+(paragraphMode?'bg-card font-semibold text-stamp shadow-sm':'text-muted')} onClick={()=>setParagraphMode(true)}>Párrafo</button>
+          </div>
+          <button type="button" className={button} disabled={busy||!paragraphReady} onClick={()=>beginParagraph()} title="Editar párrafo detectado o selección de textos">Editar párrafo</button>
           <button className={button+' inline-flex items-center gap-2 text-stamp'} type="button" disabled={busy||!canDelete} onClick={()=>{if(!drag.current&&!band.current)onDelete()}} title="Eliminar selección (Supr / DEL)" aria-label="Eliminar selección" aria-keyshortcuts="Delete"><Icon svg={actionIcons.limpiar}/><span>Eliminar{selectedIndices.length>1?' ('+selectedIndices.length+')':''}</span></button>
           <span className="h-6 border-l border-line" aria-hidden="true"/>
           <button className={button} type="button" disabled={busy||zoom<=50} onClick={() => setZoom(z => Math.max(50,z-25))} aria-label="Reducir zoom">−</button>
@@ -190,7 +213,7 @@ export function EditStage({ model, pageCount, busy, canDelete, onDelete }: { mod
                 type="button"
                 aria-label={(types[o.type] ?? 'Objeto')+' '+(o.index+1)}
                 aria-pressed={selectedIndices.includes(o.index)}
-                title={o.type===1&&o.text&&o.horizontal&&!/[\r\n]/.test(o.text)?'Doble clic para editar texto':(types[o.type] ?? 'Objeto')+(o.text ? ': '+o.text.slice(0,80) : '')}
+                title={o.type===1&&o.text&&o.horizontal&&!/[\r\n]/.test(o.text)?(paragraphMode?'Doble clic para editar párrafo':'Doble clic para editar texto'):(types[o.type] ?? 'Objeto')+(o.text ? ': '+o.text.slice(0,80) : '')}
                 onClick={event => { event.stopPropagation(); if(busy)return; if(event.ctrlKey||event.metaKey)setSelection(toggleObjectSelection(selectedIndices,o.index)); else if(event.detail===0)select(o.index) }}
                 onDoubleClick={e=>beginText(e,o)}
                 onPointerDown={e=>startDrag(e,o)}
@@ -209,6 +232,7 @@ export function EditStage({ model, pageCount, busy, canDelete, onDelete }: { mod
           <p className="mt-16 text-center text-sm text-muted" role="status">{loading ? 'Inspeccionando la página…' : error ?? 'No hay una página disponible.'}</p>
         )}
       </div>
+      {activeParagraph&&<ParagraphEditor key={activeParagraph.url+'-'+activeParagraph.block.indices.join(',')} block={activeParagraph.block} model={model} onFinish={finishParagraph}/>}
       {bandRect&&<div aria-hidden="true" className="pointer-events-none fixed z-30 border border-stamp bg-stamp/15" style={{left:bandRect.left,top:bandRect.top,width:bandRect.right-bandRect.left,height:bandRect.bottom-bandRect.top}}/>}
     </section>
   )

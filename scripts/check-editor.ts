@@ -7,11 +7,12 @@ import { readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { PDFDocument, PDFName, StandardFonts, rgb } from 'pdf-lib'
 import { viewportRectangle, inverseLinear, viewportDelta, caretFromGlyphs, dragMotion, toggleObjectSelection } from '../src/pdf/edit-geometry.ts'
+import { detectParagraph, describeParagraph, layoutParagraph, styleWords } from '../src/pdf/paragraph.ts'
 import { missingFontCharacters } from '../src/pdf/edit-fonts.ts'
 import { createInspectionEngine, inspectPage, readIsolatedText, withDocumentPage } from '../src/pdf/edit-inspection.ts'
 import { openWorkingPage, materializeRevisions, pageWorkingKey } from '../src/pdf/page-cache.ts'
 import { mergePdfs } from '../src/pdf/merge.ts'
-import { editObject, editTextWithFallback, replaceTextObject, editSelection, deleteSelection, prepareTextDraft } from '../src/pdf/edit-object.ts'
+import { editObject, editTextWithFallback, replaceTextObject, editParagraph, editSelection, deleteSelection, prepareTextDraft } from '../src/pdf/edit-object.ts'
 
 // Regression: the editor must not depend on removed PDF.js viewport methods.
 assert.deepEqual(viewportRectangle([10,20,30,40],[1,0,0,-1,0,100],100,100),[.1,.6,.2,.2])
@@ -468,3 +469,47 @@ if(fixtureFont){
   assert.deepEqual(input,snapshot)
   console.log('recodificación CID TrueType con fuente local ok')
 }else console.log('recodificación CID: sin fuente de prueba local compatible; prueba omitida')
+
+
+const paragraphDoc=await PDFDocument.create()
+const paraRegular=await paragraphDoc.embedFont(StandardFonts.Helvetica)
+const paraBold=await paragraphDoc.embedFont(StandardFonts.HelveticaBold)
+const paraPage=paragraphDoc.addPage([400,400])
+paraPage.drawText('1º',{font:paraBold,size:12,x:30,y:350})
+paraPage.drawText('Primera',{font:paraRegular,size:12,x:53,y:350})
+paraPage.drawText('línea',{font:paraRegular,size:12,x:115,y:350})
+paraPage.drawText('segunda línea del texto.',{font:paraRegular,size:12,x:30,y:335})
+paraPage.drawText('2º Otro párrafo independiente.',{font:paraRegular,size:12,x:30,y:300})
+paragraphDoc.addPage([210,310])
+const paragraphBytes=await paragraphDoc.save()
+const paragraphSnapshot=paragraphBytes.slice()
+const paragraphBefore=inspectPage(engine,paragraphBytes,0)
+const detected=detectParagraph(paragraphBefore.objects,1)
+assert.ok(detected)
+assert.deepEqual(detected.indices,[0,1,2,3])
+assert.equal(detected.text,'1º Primera línea segunda línea del texto.')
+assert.equal(detected.dominant,1)
+const manual=describeParagraph(paragraphBefore.objects,[1,2,3])
+assert.ok(manual)
+assert.ok(!manual.indices.includes(0))
+const styled=styleWords(detected.words,'1º Primera línea nueva.',detected.dominant)
+assert.equal(styled[0].style,0)
+assert.equal(styled[3].style,detected.dominant)
+const metrics=['uno','dos','tres'].map(text=>({text,style:0,breakBefore:false,width:20,space:5}))
+assert.deepEqual(layoutParagraph(metrics,10,100,50,14,'justify').map(w=>[w.x,w.y]),[[10,100],[40,100],[10,86]])
+assert.deepEqual(layoutParagraph(metrics.slice(0,2),10,100,50,14,'right').map(w=>w.x),[15,40])
+assert.deepEqual(layoutParagraph(metrics.slice(0,2),10,100,50,14,'center').map(w=>w.x),[12.5,37.5])
+for(const alignment of ['left','center','right','justify'] as const){
+  const changed=editParagraph(engine,paragraphBytes,0,{kind:'paragraph',indices:detected.indices,text:'1º Primera línea nueva. Ahora se puede editar el párrafo completo.',alignment,width:230,leading:15,allowOverlap:false})
+  const output=inspectPage(engine,changed.bytes,0)
+  const remaining=output.objects.find(o=>o.text?.includes('Otro párrafo independiente.'))
+  assert.ok(remaining)
+  assert.deepEqual(remaining.bounds,paragraphBefore.objects[4].bounds)
+  assert.equal((await PDFDocument.load(changed.bytes)).getPageCount(),2)
+  assert.deepEqual(inspectPage(engine,changed.bytes,1),inspectPage(engine,paragraphBytes,1))
+  const newRuns=output.objects.filter(o=>o.index<remaining.index).map(o=>readIsolatedText(engine,changed.bytes,0,o.index))
+  assert.equal(newRuns.join(' '),'1º Primera línea nueva. Ahora se puede editar el párrafo completo.')
+  assert.match(output.objects[0].font??'',/Bold/)
+}
+assert.deepEqual(paragraphBytes,paragraphSnapshot)
+console.log('detección, estilos y edición de párrafos con cuatro alineaciones ok')

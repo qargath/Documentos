@@ -377,7 +377,9 @@ function EditorShortcuts() {
         <Shortcut keys={['Ctrl', 'Clic']} text="Sumar o quitar un objeto" />
         <Shortcut text="Seleccionar por recuadro" note="Arrastrar en el vacío" />
         <Shortcut keys={['Ctrl', 'Arrastrar']} text="Sumar objetos por recuadro" />
-        <Shortcut keys={['Doble clic']} text="Editar texto compatible en la página" />
+        <Shortcut keys={['Doble clic']} text="Editar texto o párrafo según el modo de la barra" />
+        <Shortcut text="Editar párrafo" note="Selecciona un texto o varios con lasso/Ctrl + clic; usa el botón superior" />
+        <Shortcut keys={['Ctrl','Enter']} text="Aplicar párrafo" />
         <Shortcut keys={['Enter']} text="Confirmar texto" />
         <Shortcut keys={['Esc']} text="Cancelar edición o arrastre" />
         <Shortcut text="Deseleccionar todo" note="Clic en el vacío" />

@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.2.22",
+    "date": "2026-12-04",
+    "title": "Edición de párrafos PDF",
+    "added": [
+      "Modo Párrafo con detección de líneas y bloques de texto horizontal, doble clic o botón Editar párrafo; admite selección manual por lasso/Ctrl + clic.",
+      "Editor multilínea con alineación izquierda, centrada, derecha y justificada, ancho e interlineado configurables y vista aproximada.",
+      "Recomposición de texto nativo, conservación de estilos de palabras coincidentes y sustitución tipográfica cuando la codificación original no permite el texto. Un solo paso de historial, sin desplazar otros bloques."
+    ]
+  },
+  {
     "version": "0.2.21",
     "date": "2026-12-04",
     "title": "Reconstrucción automática del texto PDF",
