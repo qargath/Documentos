@@ -380,6 +380,8 @@ function EditorShortcuts() {
         <Shortcut keys={['Doble clic']} text="Editar texto o párrafo según el modo de la barra" />
         <Shortcut text="Editar párrafo" note="Selecciona un texto o varios con lasso/Ctrl + clic; usa el botón superior" />
         <Shortcut keys={['Ctrl','Enter']} text="Aplicar párrafo" />
+        <Shortcut text="Ajustar márgenes" note="Arrastra las marcas de las reglas en centímetros" />
+        <Shortcut text="Redimensionar párrafo" note="Modo Párrafo: selecciona el bloque y arrastra los tiradores laterales. No escala las letras." />
         <Shortcut keys={['Enter']} text="Confirmar texto" />
         <Shortcut keys={['Esc']} text="Cancelar edición o arrastre" />
         <Shortcut text="Deseleccionar todo" note="Clic en el vacío" />

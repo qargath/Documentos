@@ -3,6 +3,9 @@ import { fontPermissionLabel, permitsFontEditing } from '../pdf/font-policy'
 import { RasterSurface } from './RasterSurface'
 import { InlineTextEditor } from './InlineTextEditor'
 import { ParagraphEditor } from './ParagraphEditor'
+import {PageRulers,MarginGuides,RULER_THICKNESS} from './PageRulers'
+import {ParagraphBox} from './ParagraphBox'
+import {horizontalPdfAxis,POINTS_PER_CM,type HorizontalBox} from '../pdf/page-guides'
 import { detectParagraph, describeParagraph, type Paragraph } from '../pdf/paragraph'
 import { caretFromGlyphs, viewportDelta, dragMotion, toggleObjectSelection, type DragMotion } from '../pdf/edit-geometry'
 import type { VisualObject, EditInspectionModel } from '../hooks/useEditInspection'
@@ -26,6 +29,7 @@ export function EditStage({ model, pageCount, busy, canDelete, onDelete }: { mod
   const [available, setAvailable] = useState(600)
   const [draft,setDraft]=useState<{url:string;object:VisualObject;caret:number}|null>(null)
   const [paragraphMode,setParagraphMode]=useState(false)
+  const [showRulers,setShowRulers]=useState(true)
   const [paragraphDraft,setParagraphDraft]=useState<{url:string;block:Paragraph}|null>(null)
   const activeParagraph=paragraphDraft&&paragraphDraft.url===preview?.frameId?paragraphDraft:null
   useEffect(()=>{if(paragraphDraft&&paragraphDraft.url!==preview?.frameId){setParagraphDraft(null);model.setDrafting(false)}},[paragraphDraft,preview?.frameId,model.setDrafting])
@@ -41,25 +45,44 @@ export function EditStage({ model, pageCount, busy, canDelete, onDelete }: { mod
     observer.observe(element)
     return () => observer.disconnect()
   }, [])
-  const width = preview ? Math.min(available, preview.width * 96 / 72) * zoom / 100 : 0
+  const rulerSpace=showRulers&&model.margins?RULER_THICKNESS:0
+  const width = preview ? Math.min(Math.max(100,available-rulerSpace), preview.width * 96 / 72) * zoom / 100 : 0
+  const height=preview?width*preview.height/preview.width:0
+  const axis=preview?horizontalPdfAxis(preview.transform,preview.width):null
+  const margins=model.margins
+  const marginBox=axis&&margins?{left:axis.toPdf(margins.left),width:axis.toPdf(margins.right)-axis.toPdf(margins.left)}:undefined
   const objects = preview && !preview.imageOnly && !activeDraft ? [...preview.objects].sort((a,b) =>
     b.rect[2]*b.rect[3]-a.rect[2]*a.rect[3] || a.index-b.index,
   ) : []
   function beginParagraph(anchor?:number){
     if(objectBusy||!preview||preview.protected||preview.imageOnly)return
-    const block=anchor!==undefined?detectParagraph(preview.objects,anchor):selectedBlock
-    if(!block)return
+    const found=anchor!==undefined?detectParagraph(preview.objects,anchor,model.paragraphs):selectedBlock
+    if(!found)return
+    // Adopt the page's right guide for ordinary body text, but preserve
+    // custom containers and blocks belonging to a narrower column.
+    const block=!found.region&&marginBox&&Math.abs(found.left-marginBox.left)<POINTS_PER_CM*.6&&found.left+found.width<=marginBox.left+marginBox.width+4?{...found,width:Math.max(found.width,marginBox.left+marginBox.width-found.left)}:found
     cancelDrag();cancelBand(false)
     setSelection(block.indices)
+    setParagraphMode(true)
     setParagraphDraft({url:preview.frameId,block})
     model.setDrafting(true)
   }
   function finishParagraph(){setParagraphDraft(null);model.setDrafting(false)}
   const selectedBlock=useMemo(()=>{
     if(!preview||preview.protected||preview.imageOnly||!selectedIndices.length)return null
-    return selectedIndices.length>1?describeParagraph(preview.objects,selectedIndices):detectParagraph(preview.objects,selectedIndices[0])
-  },[preview,selectedIndices])
+    const known=model.paragraphs.find(r=>r.indices.length===selectedIndices.length&&r.indices.every(i=>selectedIndices.includes(i)))
+    return known?describeParagraph(preview.objects,known.indices,known):selectedIndices.length>1?describeParagraph(preview.objects,selectedIndices):detectParagraph(preview.objects,selectedIndices[0],model.paragraphs)
+  },[preview,selectedIndices,model.paragraphs])
   const paragraphReady=!!selectedBlock
+  const resizeBlock=paragraphMode&&selectedBlock&&preview&&axis&&margins&&model.ready&&!activeDraft&&!activeParagraph?selectedBlock:null
+  const resizeObjects=resizeBlock?preview?.objects.filter(o=>resizeBlock.indices.includes(o.index))??[]:[]
+  const resizeBox=resizeBlock&&axis?{left:axis.toFraction(resizeBlock.left),right:axis.toFraction(resizeBlock.left+resizeBlock.width)}:null
+  function resizeParagraph(box:HorizontalBox){
+    model.setDrafting(false)
+    if(!resizeBlock||!axis||!model.ready)return
+    const left=axis.toPdf(box.left),newWidth=axis.toPdf(box.right)-left
+    void model.apply({kind:'paragraph',indices:resizeBlock.indices,text:resizeBlock.text,alignment:resizeBlock.alignment,leading:resizeBlock.leading,width:newWidth,left,region:resizeBlock.region,allowOverlap:false},'Ajustar ancho del párrafo')
+  }
   function beginText(e:MouseEvent<HTMLButtonElement>,o:VisualObject) {
     e.stopPropagation()
     if(e.ctrlKey||e.metaKey||e.altKey||e.shiftKey||objectBusy||!preview||preview.protected||preview.imageOnly||!sheet.current||o.type!==1||!o.text)return
@@ -89,7 +112,7 @@ export function EditStage({ model, pageCount, busy, canDelete, onDelete }: { mod
   }
   function startBand(e:PointerEvent<HTMLDivElement>) {
     if(objectBusy||activeDraft||!preview||preview.imageOnly||e.button!==0||drag.current)return
-    if(e.target instanceof Element&&e.target.closest('button,input,textarea,select,a'))return
+    if(e.target instanceof Element&&e.target.closest('button,input,textarea,select,a,[data-editor-control]'))return
     e.preventDefault()
     band.current={pid:e.pointerId,x:e.clientX,y:e.clientY,base:[...selectedIndices],additive:e.ctrlKey||e.metaKey||e.shiftKey,active:false,target:e.currentTarget,url:preview.frameId}
     e.currentTarget.setPointerCapture(e.pointerId)
@@ -142,7 +165,7 @@ export function EditStage({ model, pageCount, busy, canDelete, onDelete }: { mod
     function deleteKey(event:KeyboardEvent){
       if(event.key!=='Delete'||event.repeat||event.isComposing||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey||event.defaultPrevented||objectBusy||!canDelete||drag.current||band.current)return
       const target=event.target
-      if(target instanceof Element&&target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"],dialog'))return
+      if(target instanceof Element&&target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"],[role="slider"],dialog'))return
       if(document.querySelector('dialog[open]'))return
       event.preventDefault()
       onDelete()
@@ -155,7 +178,8 @@ export function EditStage({ model, pageCount, busy, canDelete, onDelete }: { mod
     if(objectBusy||!preview||e.button!==0||band.current)return
     e.stopPropagation()
     if(e.ctrlKey||e.metaKey)return
-    const indices=selectedIndices.includes(o.index)?[...selectedIndices]:[o.index]
+    const paragraph=paragraphMode&&o.type===1?detectParagraph(preview.objects,o.index,model.paragraphs):null
+    const indices=selectedIndices.includes(o.index)&&selectedIndices.length>1?[...selectedIndices]:paragraph?.indices??[o.index]
     setSelection(indices)
     if(preview.protected||!indices.every(index=>{
       const item=preview.objects.find(obj=>obj.index===index)
@@ -197,9 +221,10 @@ export function EditStage({ model, pageCount, busy, canDelete, onDelete }: { mod
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex rounded-lg border border-line bg-well p-0.5" role="group" aria-label="Modo de edición">
-            <button type="button" disabled={busy} aria-pressed={!paragraphMode} className={'rounded-md px-2 py-1.5 text-xs '+(!paragraphMode?'bg-card font-semibold text-stamp shadow-sm':'text-muted')} onClick={()=>setParagraphMode(false)}>Objeto</button>
+            <button type="button" disabled={busy} aria-pressed={!paragraphMode} className={'rounded-md px-2 py-1.5 text-xs '+(!paragraphMode?'bg-card font-semibold text-stamp shadow-sm':'text-muted')} onClick={()=>{setParagraphMode(false);setSelection([])}}>Objeto</button>
             <button type="button" disabled={busy} aria-pressed={paragraphMode} className={'rounded-md px-2 py-1.5 text-xs '+(paragraphMode?'bg-card font-semibold text-stamp shadow-sm':'text-muted')} onClick={()=>setParagraphMode(true)}>Párrafo</button>
           </div>
+          <button type="button" className={button+(showRulers?' text-stamp':'')} aria-pressed={showRulers} disabled={busy} onClick={()=>setShowRulers(v=>!v)} title="Mostrar u ocultar reglas y guías">Reglas</button>
           <button type="button" className={button} disabled={objectBusy||!paragraphReady} onClick={()=>beginParagraph()} title="Editar párrafo detectado o selección de textos">Editar párrafo</button>
           <button className={button+' inline-flex items-center gap-2 text-stamp'} type="button" disabled={objectBusy||!canDelete} onClick={()=>{if(!drag.current&&!band.current)onDelete()}} title="Eliminar selección (Supr / DEL)" aria-label="Eliminar selección" aria-keyshortcuts="Delete"><Icon svg={actionIcons.limpiar}/><span>Eliminar{selectedIndices.length>1?' ('+selectedIndices.length+')':''}</span></button>
           <span className="h-6 border-l border-line" aria-hidden="true"/>
@@ -211,8 +236,11 @@ export function EditStage({ model, pageCount, busy, canDelete, onDelete }: { mod
       {offset&&<p className="sr-only" role="status">{offset.duplicate?'Duplicando objeto':'Moviendo objeto'}</p>}
       <div ref={scroll} className="min-h-0 flex-1 overflow-auto select-none" aria-busy={model.refreshing} onPointerDown={startBand} onPointerMove={updateBand} onPointerUp={endBand} onPointerCancel={()=>cancelBand(true)} onLostPointerCapture={e=>{if(band.current?.pid===e.pointerId)cancelBand(true)}}>
         {preview ? (
-          <div ref={sheet} className="relative mx-auto my-2 overflow-hidden bg-white shadow-md" style={{ width, aspectRatio: preview.width / preview.height }}>
+          <div className="relative mx-auto my-2" style={{width:width+rulerSpace,paddingLeft:rulerSpace,paddingTop:rulerSpace}}>
+            {showRulers&&margins&&<PageRulers width={width} height={height} pageWidth={preview.width} pageHeight={preview.height} margins={margins} onChange={model.setMargins} disabled={objectBusy}/>}
+          <div ref={sheet} className="relative overflow-hidden bg-white shadow-md" style={{ width, aspectRatio: preview.width / preview.height }}>
             <RasterSurface frame={preview.raster} label={'Página '+(pageIndex+1)}/>
+            {showRulers&&margins&&!activeDraft&&<MarginGuides margins={margins}/>}
             {objects.map(o => (
               <button
                 key={o.index}
@@ -228,18 +256,20 @@ export function EditStage({ model, pageCount, busy, canDelete, onDelete }: { mod
                 onPointerUp={endDrag}
                 onPointerCancel={cancelDrag}
                 onLostPointerCapture={()=>{if(drag.current?.index===o.index)cancelDrag()}}
-                className={'absolute border focus-visible:outline-2 focus-visible:outline-stamp '+(selectedIndices.includes(o.index) ? 'border-stamp bg-stamp/15' : 'border-transparent hover:border-stamp hover:bg-stamp/10')}
+                className={'absolute border focus-visible:outline-2 focus-visible:outline-stamp '+(selectedIndices.includes(o.index) ? (resizeBlock?'border-transparent':'border-stamp bg-stamp/15') : 'border-transparent hover:border-stamp hover:bg-stamp/10')}
                 style={{ left:o.rect[0]*100+'%',top:o.rect[1]*100+'%',width:Math.max(.2,o.rect[2]*100)+'%',height:Math.max(.2,o.rect[3]*100)+'%',touchAction:'none',cursor:!objectBusy&&!preview.protected&&[1,2,3].includes(o.type)?'move':'default',transform:undefined }}
               />
             ))}
             {offset&&ghosts.map((ghost,i)=><div key={ghost.index} aria-hidden="true" className="pointer-events-none absolute z-30 border-2 border-dashed border-stamp bg-stamp/10" style={{left:ghost.rect[0]*100+'%',top:ghost.rect[1]*100+'%',width:Math.max(.2,ghost.rect[2]*100)+'%',height:Math.max(.2,ghost.rect[3]*100)+'%',transform:'translate('+offset.x+'px,'+offset.y+'px)'}}>{offset.duplicate&&i===0&&<span className="absolute -right-2 -top-2 grid h-5 w-5 place-items-center rounded-full bg-stamp text-xs font-bold text-white">+</span>}</div>)}
+            {resizeBlock&&resizeBox&&margins&&resizeObjects.length>0&&resizeBox.left>=-.001&&resizeBox.right<=1.001&&<ParagraphBox key={preview.frameId+'-'+resizeBlock.indices.join(',')} box={resizeBox} top={Math.min(...resizeObjects.map(o=>o.rect[1]))} bottom={Math.max(...resizeObjects.map(o=>o.rect[1]+o.rect[3]))} margins={margins} pageWidth={preview.width} displayWidth={width} minWidth={Math.max(.01,resizeBlock.size/preview.width)} disabled={objectBusy} onStart={()=>model.setDrafting(true)} onCancel={()=>model.setDrafting(false)} onResize={resizeParagraph}/>}
             {activeDraft&&<InlineTextEditor key={activeDraft.url+'-'+activeDraft.object.index} object={activeDraft.object} caret={activeDraft.caret} pageWidth={width} pageHeight={width*preview.height/preview.width} viewportWidth={preview.width} model={model} onFinish={finishText} />}
+          </div>
           </div>
         ) : (
           <p className="mt-16 text-center text-sm text-muted" role="status">{loading ? 'Inspeccionando la página…' : error ?? 'No hay una página disponible.'}</p>
         )}
       </div>
-      {activeParagraph&&<ParagraphEditor key={activeParagraph.url+'-'+activeParagraph.block.indices.join(',')} block={activeParagraph.block} model={model} onFinish={finishParagraph}/>}
+      {activeParagraph&&<ParagraphEditor key={activeParagraph.url+'-'+activeParagraph.block.indices.join(',')} block={activeParagraph.block} model={model} marginBox={marginBox} onFinish={finishParagraph}/>}
       {bandRect&&<div aria-hidden="true" className="pointer-events-none fixed z-30 border border-stamp bg-stamp/15" style={{left:bandRect.left,top:bandRect.top,width:bandRect.right-bandRect.left,height:bandRect.bottom-bandRect.top}}/>}
     </section>
   )
