@@ -7,7 +7,7 @@ import { readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { PDFDocument, PDFName, StandardFonts, rgb } from 'pdf-lib'
 import { viewportRectangle, inverseLinear, viewportDelta, caretFromGlyphs, dragMotion, toggleObjectSelection } from '../src/pdf/edit-geometry.ts'
-import { detectParagraph, describeParagraph, layoutParagraph, styleWords } from '../src/pdf/paragraph.ts'
+import { detectParagraph, describeParagraph, layoutParagraph, styleWords, reviseParagraphRegions } from '../src/pdf/paragraph.ts'
 import { missingFontCharacters } from '../src/pdf/edit-fonts.ts'
 import { createInspectionEngine, inspectPage, readIsolatedText, withDocumentPage } from '../src/pdf/edit-inspection.ts'
 import { openWorkingPage, materializeRevisions, pageWorkingKey } from '../src/pdf/page-cache.ts'
@@ -514,3 +514,35 @@ for(const alignment of ['left','center','right','justify'] as const){
 assert.deepEqual(paragraphBytes,paragraphSnapshot)
 assert.throws(()=>editParagraph(engine,paragraphBytes,0,{kind:'paragraph',indices:detected.indices,text:'Una palabra demasiado larga para el ancho',alignment:'left',width:12,leading:15,allowOverlap:false}),/supera el ancho/)
 console.log('detección, estilos y edición de párrafos con cuatro alineaciones ok')
+
+
+// A right-aligned paragraph's actual ink does not start at its container
+// origin. Repeated resizing must use the saved box, not the ink bounds.
+const firstBox=editParagraph(engine,paragraphBytes,0,{kind:'paragraph',indices:detected.indices,text:'1º Primera línea nueva.',alignment:'right',width:240,left:35,leading:15,allowOverlap:false})
+const region={...firstBox.region,id:'paragraph-test'}
+assert.equal(region.left,35)
+assert.equal(region.width,240)
+assert.equal(region.alignment,'right')
+const readBox=describeParagraph(inspectPage(engine,firstBox.bytes,0).objects,region.indices,region)
+assert.ok(readBox)
+assert.equal(readBox.left,35)
+assert.equal(readBox.width,240)
+assert.equal(readBox.text,'1º Primera línea nueva.')
+const secondBox=editParagraph(engine,firstBox.bytes,0,{kind:'paragraph',indices:region.indices,text:region.text,alignment:region.alignment,width:190,left:55,leading:region.leading,allowOverlap:false,region})
+assert.equal(secondBox.region.left,55)
+assert.equal(secondBox.region.width,190)
+assert.equal(secondBox.region.leading,15)
+assert.equal(secondBox.region.alignment,'right')
+assert.equal(secondBox.region.text,region.text)
+assert.deepEqual(inspectPage(engine,secondBox.bytes,1),inspectPage(engine,paragraphBytes,1))
+const afterResize=inspectPage(engine,secondBox.bytes,0)
+for(const index of secondBox.region.indices){
+  const item=afterResize.objects.find(o=>o.index===index)!
+  assert.ok(Math.abs((item.size??0)-12)<.01)
+}
+const another={...region,id:'other',indices:[10,11],words:[{text:'Otro',style:10}]}
+assert.deepEqual(reviseParagraphRegions([another],[2],[2])[0].indices,[9,10])
+assert.deepEqual(reviseParagraphRegions([another],[10],[]),[])
+assert.equal(reviseParagraphRegions([region],region.indices,[],undefined,{dx:10,dy:-5})[0].left,45)
+assert.equal(reviseParagraphRegions([region],region.indices,[],undefined,{dx:10,dy:-5})[0].top,region.top-5)
+console.log('cajas de párrafos persistentes, ajuste de ancho sin escala y referencias ok')

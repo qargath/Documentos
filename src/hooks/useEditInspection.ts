@@ -218,7 +218,8 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
       if(action.kind==='paragraph'&&!replacement)throw Error('El motor no devolvió la caja del párrafo.')
       const duplicate=action.kind==='duplicate'||(action.kind==='selection'&&action.duplicate)
       const removed=action.kind==='paragraph'||action.kind==='delete'||action.kind==='deleteSelection'?indices:[]
-      const paragraphs=reviseParagraphRegions(current.paragraphs??[],duplicate?[]:indices,removed,replacement)
+      const translation=action.kind==='selection'&&!action.duplicate||action.kind==='transform'&&action.sx===1&&action.sy===1&&action.angle===0?{dx:action.dx,dy:action.dy}:undefined
+      const paragraphs=reviseParagraphRegions(current.paragraphs??[],duplicate?[]:indices,removed,replacement,translation)
       if(currentId!==undefined) {
         const indices=replacement?replacement.indices:action.kind==='selection'?(action.duplicate?action.indices.map((_,i)=>preview.total+i):action.indices):action.kind==='duplicate'?[preview.total]:action.kind==='transform'?[action.index]:[]
         pendingSelection.current={pageId:currentId,sourceKey:key,indices}

@@ -165,7 +165,7 @@ export function EditStage({ model, pageCount, busy, canDelete, onDelete }: { mod
     function deleteKey(event:KeyboardEvent){
       if(event.key!=='Delete'||event.repeat||event.isComposing||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey||event.defaultPrevented||objectBusy||!canDelete||drag.current||band.current)return
       const target=event.target
-      if(target instanceof Element&&target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"],[role="slider"],dialog'))return
+      if(target instanceof Element&&target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"],[role="slider"],[data-editor-control],dialog'))return
       if(document.querySelector('dialog[open]'))return
       event.preventDefault()
       onDelete()
@@ -249,7 +249,7 @@ export function EditStage({ model, pageCount, busy, canDelete, onDelete }: { mod
                 aria-pressed={selectedIndices.includes(o.index)}
                 disabled={!model.ready}
                 title={o.type===1&&o.text&&o.horizontal&&!/[\r\n]/.test(o.text)?(paragraphMode?'Doble clic para editar párrafo':'Doble clic para editar texto'):(types[o.type] ?? 'Objeto')+(o.text ? ': '+o.text.slice(0,80) : '')}
-                onClick={event => { event.stopPropagation(); if(objectBusy)return; if(event.ctrlKey||event.metaKey)setSelection(toggleObjectSelection(selectedIndices,o.index)); else if(event.detail===0)select(o.index) }}
+                onClick={event => { event.stopPropagation(); if(objectBusy)return; if(event.ctrlKey||event.metaKey)setSelection(toggleObjectSelection(selectedIndices,o.index)); else if(event.detail===0){const block=paragraphMode?detectParagraph(preview.objects,o.index,model.paragraphs):null;if(block)setSelection(block.indices);else select(o.index)} }}
                 onDoubleClick={e=>beginText(e,o)}
                 onPointerDown={e=>startDrag(e,o)}
                 onPointerMove={moveDrag}

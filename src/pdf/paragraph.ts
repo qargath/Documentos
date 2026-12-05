@@ -13,10 +13,11 @@ const em=(o:PdfObject)=>Math.abs((o.size??0)*(o.matrix?.[3]??1))
 const baseline=(o:PdfObject)=>o.matrix?.[5]??o.bounds[1]
 const left=(o:PdfObject)=>Math.min(o.bounds[0],o.matrix?.[4]??o.bounds[0])
 const right=(o:PdfObject)=>o.bounds[2]
-export function paragraphEligible(o:PdfObject):boolean{
+function paragraphGeometryEligible(o:PdfObject):boolean{
   const m=o.matrix
-  return o.type===1&&!!o.text?.trim()&&!/[\r\n]/.test(o.text)&&!!m&&m[0]>0&&m[3]>0&&Math.abs(m[1])<m[0]*.02&&Math.abs(m[2])<m[3]*.02&&em(o)>0&&em(o)<500&&(o.renderMode??0)<=2&&(!o.embedded||permitsFontEditing(o.fontInfo))
+  return o.type===1&&!!m&&m[0]>0&&m[3]>0&&Math.abs(m[1])<m[0]*.02&&Math.abs(m[2])<m[3]*.02&&em(o)>0&&em(o)<500&&(o.renderMode??0)<=2&&(!o.embedded||permitsFontEditing(o.fontInfo))
 }
+export function paragraphEligible(o:PdfObject):boolean{return paragraphGeometryEligible(o)&&!!o.text?.trim()&&!/[\r\n]/.test(o.text)}
 function linesOf(objects:PdfObject[]):ParagraphLine[]{
   const rows:PdfObject[][]=[]
   for(const o of objects.slice().sort((a,b)=>baseline(b)-baseline(a)||left(a)-left(b))){
@@ -69,13 +70,14 @@ function readLines(lines:ParagraphLine[]){
 export function describeParagraph(objects:PdfObject[],indices:number[],region?:ParagraphRegion):Paragraph|null{
   if(!indices.length||indices.length>(region?3000:1000)||new Set(indices).size!==indices.length)return null
   const chosen=indices.map(i=>objects.find(o=>o.index===i))
-  if(!chosen.every((o):o is PdfObject=>!!o&&paragraphEligible(o)))return null
+  if(!chosen.every((o):o is PdfObject=>!!o&&(region?paragraphGeometryEligible(o):paragraphEligible(o))))return null
   if(region&&region.indices.length===indices.length&&region.indices.every(i=>indices.includes(i))&&region.words.length&&region.words.every(w=>indices.includes(w.style))&&[region.left,region.top,region.width,region.leading].every(Number.isFinite)){
     const size=median(chosen.map(em)),counts=new Map<string,{index:number;count:number}>()
     for(const w of region.words){const o=chosen.find(item=>item.index===w.style)!;const k=JSON.stringify([o.font,o.fontInfo?.postscriptName,Math.round(em(o)*10),o.color,o.renderMode,o.stroke,o.alpha]);const group=counts.get(k)??{index:o.index,count:0};group.count+=w.text.length;counts.set(k,group)}
     const dominant=[...counts.values()].sort((a,b)=>b.count-a.count)[0].index
     return {...region,region,size,dominant}
   }
+  if(region)return null
   const rows=linesOf(chosen)
   if(!rows.length||rows.some((r,i)=>i>0&&Math.abs(rows[i-1].baseline-r.baseline)<r.size*.45))return null
   const words=readLines(rows)
@@ -177,10 +179,13 @@ export function layoutParagraph(words:MeasuredWord[],left:number,top:number,widt
 
 // Metadata travels with immutable page history, never with the exported PDF.
 // Invalidate an individually edited group rather than reusing stale indices.
-export function reviseParagraphRegions(regions:readonly ParagraphRegion[],changed:readonly number[],removed:readonly number[],replacement?:ParagraphRegion):ParagraphRegion[]{
+export function reviseParagraphRegions(regions:readonly ParagraphRegion[],changed:readonly number[],removed:readonly number[],replacement?:ParagraphRegion,translation?:{dx:number;dy:number}):ParagraphRegion[]{
   const touched=new Set(changed),sorted=[...removed].sort((a,b)=>a-b),first=sorted[0]??Infinity
   const map=(index:number)=>index-sorted.filter(i=>i<index).length+(index>first?(replacement?.indices.length??0):0)
-  const next=regions.filter(r=>!r.indices.some(i=>touched.has(i))).map(r=>({...r,indices:r.indices.map(map),words:r.words.map(w=>({...w,style:map(w.style)}))}))
+  const next=regions.filter(r=>!r.indices.some(i=>touched.has(i))||(translation&&r.indices.every(i=>touched.has(i)))).map(r=>{
+    const moved=translation&&r.indices.every(i=>touched.has(i))
+    return {...r,left:r.left+(moved?translation.dx:0),top:r.top+(moved?translation.dy:0),indices:r.indices.map(map),words:r.words.map(w=>({...w,style:map(w.style)}))}
+  })
   if(replacement)next.push(replacement)
   return next
 }

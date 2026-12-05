@@ -374,6 +374,7 @@ function paragraphAttempt(e:Engine,bytes:Uint8Array,pageIndex:number,action:Para
         if(e.FPDFPage_GetMediaBox(page,p,p+4,p+8,p+12))return [0,4,8,12].map(n=>e.pdfium.getValue(p+n,'float'))
         return [0,0,e.FPDF_GetPageWidthF(page),e.FPDF_GetPageHeightF(page)]
       })
+      ensure(left>=pageBounds[0]-2&&left+action.width<=pageBounds[2]+2,'La caja del párrafo excede el área de la página.')
       for(const run of runs){
         const style=fonts.get(run.key)!,o=style.source
         const handle=e.FPDFPageObj_CreateTextObj(doc,style.handle,o.size!)

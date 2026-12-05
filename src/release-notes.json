@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.2.25",
+    "date": "2026-12-05",
+    "title": "Reglas y cajas de párrafo",
+    "added": [
+      "Reglas horizontal y vertical en centímetros, con márgenes inferidos y cuatro marcadores arrastrables. Las guías son referencias de sesión, no elementos del PDF.",
+      "Los párrafos reconstruidos conservan su caja, texto, alineación, interlineado y referencias de estilo en las revisiones del historial.",
+      "En modo Párrafo, la selección del bloque muestra tiradores laterales con ajuste a las guías. Al soltar se redistribuye el texto sin cambiar su escala ni desplazar los demás objetos.",
+      "El editor de párrafo muestra el ancho en centímetros y ofrece Usar márgenes en lugar de exigir un ancho numérico."
+    ]
+  },
+  {
     "version": "0.2.24",
     "date": "2026-12-04",
     "title": "Vista previa real de párrafos",

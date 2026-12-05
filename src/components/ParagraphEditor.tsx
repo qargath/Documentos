@@ -19,7 +19,7 @@ export function ParagraphEditor({block,model,onFinish,marginBox}:{block:Paragrap
   const [alignment,setAlignment]=useState(block.alignment)
   const [width,setWidth]=useState(String(block.width))
   const [left,setLeft]=useState(block.left)
-  const [leading,setLeading]=useState(String(Number(block.leading.toFixed(2))))
+  const [leading,setLeading]=useState(String(block.leading))
   const [overlap,setOverlap]=useState(false)
   const [saving,setSaving]=useState(false)
   const [attempted,setAttempted]=useState(false)
@@ -81,7 +81,7 @@ export function ParagraphEditor({block,model,onFinish,marginBox}:{block:Paragrap
         </div></div>
         <div><p className="mb-1 text-xs text-muted">Ancho de la caja</p><div className="flex items-center gap-2"><span className="rounded-lg border border-line bg-well px-3 py-2 text-sm tabular-nums">{(Number(width)/POINTS_PER_CM).toFixed(2)} cm</span>{marginBox&&<button type="button" className={button} disabled={saving} onClick={()=>{setLeft(marginBox.left);setWidth(String(marginBox.width))}}>Usar márgenes</button>}</div></div>
         <label className="w-32 text-xs text-muted">Interlineado (pt)<input className={input} type="number" min={block.size*.6} max={500} step=".5" value={leading} disabled={saving} onChange={e=>setLeading(e.target.value)}/></label>
-        <button type="button" className={button} disabled={saving} onClick={()=>{setLeft(block.left);setWidth(String(block.width));setLeading(String(Number(block.leading.toFixed(2))));setAlignment(block.alignment)}}>Restablecer formato</button>
+        <button type="button" className={button} disabled={saving} onClick={()=>{setLeft(block.left);setWidth(String(block.width));setLeading(String(block.leading));setAlignment(block.alignment)}}>Restablecer formato</button>
       </div>
       <div className="grid gap-4 md:grid-cols-2">
         <label className="block min-w-0 text-xs font-medium text-muted">Texto del párrafo
