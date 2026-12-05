@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { DocFile, DocPage } from '../document'
 import {reviseParagraphRegions,type ParagraphEdit,type ParagraphRegion} from '../pdf/paragraph'
+import {inferPageMargins,type PageMargins} from '../pdf/page-guides'
 import {paragraphPreviewCrop} from '../pdf/paragraph-preview'
 import type { EditRequest, TextDraftPreview } from '../pdf/edit-object'
 import type { Inspection, PdfObject } from '../pdf/edit-inspection'
@@ -26,6 +27,7 @@ type PageError = { key: string; message: string }
 
 export function useEditInspection(files: DocFile[], pages: DocPage[], active: boolean, onCommit: (file: DocFile, page: DocPage, bytes: Uint8Array, label: string, isolated: boolean, paragraphs:DocPage['paragraphs']) => void) {
   const [pageId, setPageId] = useState<string | null>(null)
+  const [guides,setGuides]=useState<Record<string,PageMargins>>({})
   const [result, setResult] = useState<PageResult | null>(null)
   const [failure, setFailure] = useState<PageError | null>(null)
   const [selectedIndices, setSelectedIndices] = useState<number[]>([])
@@ -58,6 +60,9 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
   const error = active && failure?.key===key ? failure.message : null
   const loading=!!(active&&file&&!ready&&!error)
   const refreshing=!!preview&&loading
+  const margins=useMemo(()=>currentId&&guides[currentId]?guides[currentId]:preview?inferPageMargins(preview.objects,preview.width,preview.height):null,[currentId,guides,preview])
+  useEffect(()=>{if(ready&&currentId&&margins&&!guides[currentId])setGuides(prev=>prev[currentId]?prev:{...prev,[currentId]:margins})},[ready,currentId,margins,guides])
+  function setMargins(value:PageMargins){if(currentId&&ready)setGuides(prev=>({...prev,[currentId]:value}))}
 
   useEffect(() => {
     if (!active) return
@@ -321,7 +326,7 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
 
   return {
     preview, error, editError, mutating, drafting, setDrafting, draftBackground, previewParagraph, apply, pageIndex, move, zoom, setZoom,
-    loading, refreshing, ready, pageId:currentId, paragraphs:ready?current?.paragraphs??[]:[],
+    loading, refreshing, ready, pageId:currentId, margins,setMargins, paragraphs:ready?current?.paragraphs??[]:[],
     selectedIndex, selectedIndices,
     setSelection: (indices:number[])=>{if(ready&&!mutationLock.current&&!drafting)setSelectedIndices([...new Set(indices)].sort((a,b)=>a-b))},
     select: (index: number | null) => { if (ready && !mutationLock.current && !drafting) setSelectedIndices(index===null?[]:[index]) },

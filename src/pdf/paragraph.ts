@@ -103,7 +103,8 @@ export function detectParagraph(objects:PdfObject[],anchor:number,regions:readon
   const known=regions.find(r=>r.indices.includes(anchor))
   if(known)return describeParagraph(objects,known.indices,known)
 
-  const lines=linesOf(objects.filter(paragraphEligible))
+  const reserved=new Set(regions.flatMap(r=>r.indices))
+  const lines=linesOf(objects.filter(o=>!reserved.has(o.index)&&paragraphEligible(o)))
   const i=lines.findIndex(row=>row.objects.some(o=>o.index===anchor))
   if(i<0)return null
   const block=[lines[i]]
