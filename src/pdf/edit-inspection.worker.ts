@@ -14,7 +14,7 @@ self.addEventListener('message', async (event: MessageEvent<{ id: number; bytes:
     if (draftIndex !== undefined) self.postMessage({id,draft:prepareTextDraft(instance,bytes,pageIndex,draftIndex)})
     else if(action?.kind==='paragraph') {
       const result=editParagraph(instance,bytes,pageIndex,action)
-      self.postMessage({id,bytes:result.bytes,font:result.substitutions.join(', '),strategy:result.substitutions.length?'substitute':'native',...(paragraphPreview?{inspection:inspectPage(instance,result.bytes,pageIndex)}:{})})
+      self.postMessage({id,bytes:result.bytes,region:result.region,font:result.substitutions.join(', '),strategy:result.substitutions.length?'substitute':'native',...(paragraphPreview?{inspection:inspectPage(instance,result.bytes,pageIndex)}:{})})
     }
     else if(action?.kind==='text') {
       const result=editTextWithFallback(instance,bytes,pageIndex,action)

@@ -330,18 +330,18 @@ function Workspace({initialTool,onClear}:{initialTool:ToolId;onClear:(tool:ToolI
     void inspection.apply({kind:'deleteSelection',indices},indices.length===1?'Eliminar objeto':'Eliminar '+indices.length+' objetos')
   }
 
-  function commitObjectEdit(source: DocFile, page: DocPage, bytes: Uint8Array, label: string, isolated: boolean) {
+  function commitObjectEdit(source: DocFile, page: DocPage, bytes: Uint8Array, label: string, isolated: boolean, paragraphs:DocPage['paragraphs']) {
     if (!filesRef.current.includes(source) || !pagesRef.current.includes(page)) throw new Error('La fuente de trabajo ya no está disponible.')
     if (isolated) {
       const revision = {id:crypto.randomUUID(),bytes:new Uint8Array(bytes)}
-      const pages = pagesRef.current.map(item=>item===page?{...item,revision}:item)
+      const pages = pagesRef.current.map(item=>item===page?{...item,revision,paragraphs}:item)
       dispatch({type:'commit',files:filesRef.current,pages,label,selectedIds:[]})
       return
     }
     const id = crypto.randomUUID()
     const replacement: DocFile = {id, name: source.name, bytes: new Uint8Array(bytes)}
     const files = filesRef.current.map(file => file === source ? replacement : file)
-    const pages = pagesRef.current.map(page => page.fileId === source.id ? {...page,fileId:id} : page)
+    const pages = pagesRef.current.map(item => item.fileId === source.id ? {...item,fileId:id,...(item===page?{paragraphs}:{})} : item)
     dispatch({type:'commit',files,pages,label,selectedIds:[]})
   }
 

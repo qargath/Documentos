@@ -1,3 +1,4 @@
+import type {ParagraphRegion} from './pdf/paragraph'
 import { groupedPages, sameMergePages } from './merge'
 import { maxHistoryActions } from './state'
 
@@ -14,6 +15,7 @@ export interface DocPage {
   fileId: string
   sourceIndex: number
   revision?: PageRevision
+  paragraphs?: ParagraphRegion[]
 }
 
 export interface DocStep {

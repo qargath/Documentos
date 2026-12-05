@@ -1,5 +1,5 @@
 import { analyzeFont, permitsFontEditing, buildTextEncoding } from './font-engine.ts'
-import { describeParagraph, layoutParagraph, styleWords, type ParagraphEdit } from './paragraph.ts'
+import { describeParagraph, layoutParagraph, styleWords, type ParagraphEdit, type ParagraphRegion } from './paragraph.ts'
 import { missingFontCharacters } from './edit-fonts.ts'
 import { inspectLoadedPage, inspectPage, readIsolatedText, readBytes, readEmbeddedFont, withDocumentPage, withMemory, writeBytes, type Engine, type PdfObject } from './edit-inspection.ts'
 
@@ -262,18 +262,19 @@ export function editTextWithFallback(e:Engine,bytes:Uint8Array,pageIndex:number,
 }
 
 type ParagraphFont={handle:number;source:PdfObject;codes?:Map<string,number>}
-type ParagraphResult={bytes:Uint8Array;substitutions:string[]}
+type ParagraphResult={bytes:Uint8Array;substitutions:string[];region:Omit<ParagraphRegion,'id'>}
 function paragraphAttempt(e:Engine,bytes:Uint8Array,pageIndex:number,action:ParagraphEdit,forceStandard:boolean):ParagraphResult{
   const ids=new Set(action.indices)
   let before:ReturnType<typeof inspectLoadedPage>|undefined
   let expected:{text:string;x:number;y:number}[]=[]
   let pageCount=0
+  let region:Omit<ParagraphRegion,'id'>|undefined
   const substitutions=new Set<string>()
   const output=withDocumentPage(e,bytes,pageIndex,(doc,page)=>{
     const info=inspectLoadedPage(e,doc,page)
     before=info;pageCount=e.FPDF_GetPageCount(doc)
     ensure(!info.protected&&!info.imageOnly,'Esta página no admite edición.')
-    const block=describeParagraph(info.objects,action.indices)
+    const block=describeParagraph(info.objects,action.indices,action.region)
     ensure(block,'Selecciona únicamente objetos de texto horizontal del mismo bloque.')
     ensure(action.text.trim()&&action.text.length<=20000&&!/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(action.text),'Introduce texto válido.')
     ensure(Number.isFinite(action.width)&&action.width>=block.size&&action.width<=14400&&Number.isFinite(action.leading)&&action.leading>=block.size*.6&&action.leading<=500,'Ancho o interlineado no válido.')
@@ -350,7 +351,9 @@ function paragraphAttempt(e:Engine,bytes:Uint8Array,pageIndex:number,action:Para
         return width
       }
       const measured=words.map(w=>{const key=styleKeys.get(w.style)!;return {...w,width:measure(w.text,key),space:measure(' ',key)}})
-      const placed=layoutParagraph(measured,block.left,block.top,action.width,action.leading,action.alignment)
+      const left=action.left??block.left
+      ensure(Number.isFinite(left),'Límite del párrafo no válido.')
+      const placed=layoutParagraph(measured,left,block.top,action.width,action.leading,action.alignment)
       // Combine contiguous words with the same style when the inter-word
       // spacing is natural. Justified lines retain exact positioned runs.
       const runs:{text:string;x:number;y:number;end:number;space:number;key:string}[]=[]
@@ -360,6 +363,8 @@ function paragraphAttempt(e:Engine,bytes:Uint8Array,pageIndex:number,action:Para
         else runs.push({text:word.text,x:word.x,y:word.y,end:word.x+word.width,space:word.space,key})
       }
       expected=runs.map(({text,x,y})=>({text,x,y}))
+      const first=block.indices[0]
+      region={indices:runs.map((_,i)=>first+i),words:runs.flatMap((run,i)=>run.text.split(/\s+/u).filter(Boolean).map(text=>({text,style:first+i}))),text:action.text,left,top:block.top,width:action.width,leading:action.leading,alignment:action.alignment}
       const boundsOf=(h:number)=>withMemory(e,16,p=>{
         ensure(e.FPDFPageObj_GetBounds(h,p,p+4,p+8,p+12),'No se pudo medir el bloque nuevo.')
         return [0,4,8,12].map(n=>e.pdfium.getValue(p+n,'float'))
@@ -442,7 +447,8 @@ function paragraphAttempt(e:Engine,bytes:Uint8Array,pageIndex:number,action:Para
     verifyDuplicate(item,retained,0,0)
     if(item.type===1&&item.text!==retained?.text)ensure(readIsolatedText(e,bytes,pageIndex,item.index)===readIsolatedText(e,output,pageIndex,index),'La edición afectó texto de otro bloque.')
   }
-  return {bytes:output,substitutions:[...substitutions]}
+  ensure(region,'No se pudo conservar la caja del párrafo.')
+  return {bytes:output,substitutions:[...substitutions],region}
 }
 
 export function editParagraph(e:Engine,bytes:Uint8Array,pageIndex:number,action:ParagraphEdit):ParagraphResult{

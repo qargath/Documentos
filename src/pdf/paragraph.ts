@@ -4,8 +4,9 @@ import {permitsFontEditing} from './font-policy.ts'
 export type ParagraphAlignment='left'|'center'|'right'|'justify'
 export type ParagraphWord={text:string;style:number}
 export type ParagraphLine={objects:PdfObject[];baseline:number;left:number;right:number;size:number}
-export type Paragraph={indices:number[];text:string;words:ParagraphWord[];left:number;top:number;width:number;leading:number;size:number;alignment:ParagraphAlignment;dominant:number}
-export type ParagraphEdit={kind:'paragraph';indices:number[];text:string;alignment:ParagraphAlignment;width:number;leading:number;allowOverlap:boolean}
+export type ParagraphRegion={id:string;indices:number[];text:string;words:ParagraphWord[];left:number;top:number;width:number;leading:number;alignment:ParagraphAlignment}
+export type Paragraph={region?:ParagraphRegion;indices:number[];text:string;words:ParagraphWord[];left:number;top:number;width:number;leading:number;size:number;alignment:ParagraphAlignment;dominant:number}
+export type ParagraphEdit={kind:'paragraph';indices:number[];text:string;alignment:ParagraphAlignment;width:number;leading:number;allowOverlap:boolean;left?:number;region?:ParagraphRegion}
 
 const median=(values:number[])=>{const s=values.slice().sort((a,b)=>a-b);return s[Math.floor(s.length/2)]??0}
 const em=(o:PdfObject)=>Math.abs((o.size??0)*(o.matrix?.[3]??1))
@@ -65,10 +66,16 @@ function readLines(lines:ParagraphLine[]){
   }
   return words
 }
-export function describeParagraph(objects:PdfObject[],indices:number[]):Paragraph|null{
-  if(!indices.length||indices.length>1000||new Set(indices).size!==indices.length)return null
+export function describeParagraph(objects:PdfObject[],indices:number[],region?:ParagraphRegion):Paragraph|null{
+  if(!indices.length||indices.length>(region?3000:1000)||new Set(indices).size!==indices.length)return null
   const chosen=indices.map(i=>objects.find(o=>o.index===i))
   if(!chosen.every((o):o is PdfObject=>!!o&&paragraphEligible(o)))return null
+  if(region&&region.indices.length===indices.length&&region.indices.every(i=>indices.includes(i))&&region.words.length&&region.words.every(w=>indices.includes(w.style))&&[region.left,region.top,region.width,region.leading].every(Number.isFinite)){
+    const size=median(chosen.map(em)),counts=new Map<string,{index:number;count:number}>()
+    for(const w of region.words){const o=chosen.find(item=>item.index===w.style)!;const k=JSON.stringify([o.font,o.fontInfo?.postscriptName,Math.round(em(o)*10),o.color,o.renderMode,o.stroke,o.alpha]);const group=counts.get(k)??{index:o.index,count:0};group.count+=w.text.length;counts.set(k,group)}
+    const dominant=[...counts.values()].sort((a,b)=>b.count-a.count)[0].index
+    return {...region,region,size,dominant}
+  }
   const rows=linesOf(chosen)
   if(!rows.length||rows.some((r,i)=>i>0&&Math.abs(rows[i-1].baseline-r.baseline)<r.size*.45))return null
   const words=readLines(rows)
@@ -92,7 +99,10 @@ export function describeParagraph(objects:PdfObject[],indices:number[]):Paragrap
   const alignment:ParagraphAlignment=rows.length>1&&alignedLeft&&alignedRight?'justify':centered?'center':rows.length>1&&alignedRight&&!alignedLeft?'right':'left'
   return {indices:chosen.map(o=>o.index).sort((a,b)=>a-b),text:words.map(w=>w.text).join(' '),words,left:l,top:rows[0].baseline,width:Math.max(size,r-l+size*.15),leading:Math.max(size*.8,leading),size,alignment,dominant}
 }
-export function detectParagraph(objects:PdfObject[],anchor:number):Paragraph|null{
+export function detectParagraph(objects:PdfObject[],anchor:number,regions:readonly ParagraphRegion[]=[]):Paragraph|null{
+  const known=regions.find(r=>r.indices.includes(anchor))
+  if(known)return describeParagraph(objects,known.indices,known)
+
   const lines=linesOf(objects.filter(paragraphEligible))
   const i=lines.findIndex(row=>row.objects.some(o=>o.index===anchor))
   if(i<0)return null
@@ -161,4 +171,15 @@ export function layoutParagraph(words:MeasuredWord[],left:number,top:number,widt
     const spread=alignment==='justify'&&!row.hardEnd&&row.words.length>1?extra/(row.words.length-1):0
     return row.words.map(word=>{const p={...word,x,y:top-i*leading};x+=word.width+word.space+spread;return p})
   })
+}
+
+
+// Metadata travels with immutable page history, never with the exported PDF.
+// Invalidate an individually edited group rather than reusing stale indices.
+export function reviseParagraphRegions(regions:readonly ParagraphRegion[],changed:readonly number[],removed:readonly number[],replacement?:ParagraphRegion):ParagraphRegion[]{
+  const touched=new Set(changed),sorted=[...removed].sort((a,b)=>a-b),first=sorted[0]??Infinity
+  const map=(index:number)=>index-sorted.filter(i=>i<index).length+(index>first?(replacement?.indices.length??0):0)
+  const next=regions.filter(r=>!r.indices.some(i=>touched.has(i))).map(r=>({...r,indices:r.indices.map(map),words:r.words.map(w=>({...w,style:map(w.style)}))}))
+  if(replacement)next.push(replacement)
+  return next
 }

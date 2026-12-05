@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { DocFile, DocPage } from '../document'
-import type {ParagraphEdit} from '../pdf/paragraph'
+import {reviseParagraphRegions,type ParagraphEdit,type ParagraphRegion} from '../pdf/paragraph'
 import {paragraphPreviewCrop} from '../pdf/paragraph-preview'
 import type { EditRequest, TextDraftPreview } from '../pdf/edit-object'
 import type { Inspection, PdfObject } from '../pdf/edit-inspection'
@@ -19,11 +19,12 @@ type Preview = {
   imageOnly: boolean
   protected: boolean
   inverse: InverseLinear
+  transform: number[]
 }
 type PageResult = { key: string; pageId:string; data: Preview; working: WorkingPage }
 type PageError = { key: string; message: string }
 
-export function useEditInspection(files: DocFile[], pages: DocPage[], active: boolean, onCommit: (file: DocFile, page: DocPage, bytes: Uint8Array, label: string, isolated: boolean) => void) {
+export function useEditInspection(files: DocFile[], pages: DocPage[], active: boolean, onCommit: (file: DocFile, page: DocPage, bytes: Uint8Array, label: string, isolated: boolean, paragraphs:DocPage['paragraphs']) => void) {
   const [pageId, setPageId] = useState<string | null>(null)
   const [result, setResult] = useState<PageResult | null>(null)
   const [failure, setFailure] = useState<PageError | null>(null)
@@ -154,7 +155,7 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
         setSelectedIndices(nextSelection&&nextSelection.pageId===targetId&&nextSelection.sourceKey!==targetKey?nextSelection.indices.filter(index=>objects.some(o=>o.index===index)):[])
         setResult({ key:targetKey, pageId:targetId, working:input, data: {
           frameId:targetKey+':'+id, raster, width: base.width, height: base.height, objects, total: data.total, imageOnly: data.imageOnly, protected: data.protected,
-          inverse: inverseLinear(base.transform),
+          inverse: inverseLinear(base.transform), transform:[...base.transform],
         } })
       } catch (err) {
         if (!stopped) setFailure({ key:targetKey, message: err instanceof Error ? err.message : String(err) })
@@ -196,9 +197,9 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
     setMutating(true);setEditError(null)
     let w: Worker | null=null
     try {
-      const result=await new Promise<{bytes:Uint8Array;strategy?:'native'|'reencoded'|'substitute';font?:string}>((resolve,reject)=>{
+      const result=await new Promise<{bytes:Uint8Array;strategy?:'native'|'reencoded'|'substitute';font?:string;region?:Omit<ParagraphRegion,'id'>}>((resolve,reject)=>{
         w=new Worker(new URL('../pdf/edit-inspection.worker.ts',import.meta.url),{type:'module'})
-        w.onmessage=(event:MessageEvent<{id:number;bytes?:Uint8Array;strategy?:'native'|'reencoded'|'substitute';font?:string;error?:string}>)=>{
+        w.onmessage=(event:MessageEvent<{id:number;bytes?:Uint8Array;strategy?:'native'|'reencoded'|'substitute';font?:string;region?:Omit<ParagraphRegion,'id'>;error?:string}>)=>{
           if(event.data.bytes) resolve({...event.data,bytes:event.data.bytes})
           else reject(new Error(event.data.error??'No se pudo editar el objeto.'))
         }
@@ -208,11 +209,16 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
       })
       const now=context.current
       if(activePage.current!==currentId||!now.active||!now.files.includes(file)||now.pages!==pages) throw new Error('El documento cambió durante la edición. No se aplicó la copia.')
+      const replacement=action.kind==='paragraph'&&result.region?{...result.region,id:action.region?.id??crypto.randomUUID()}:undefined
+      if(action.kind==='paragraph'&&!replacement)throw Error('El motor no devolvió la caja del párrafo.')
+      const duplicate=action.kind==='duplicate'||(action.kind==='selection'&&action.duplicate)
+      const removed=action.kind==='paragraph'||action.kind==='delete'||action.kind==='deleteSelection'?indices:[]
+      const paragraphs=reviseParagraphRegions(current.paragraphs??[],duplicate?[]:indices,removed,replacement)
       if(currentId!==undefined) {
-        const indices=action.kind==='selection'?(action.duplicate?action.indices.map((_,i)=>preview.total+i):action.indices):action.kind==='duplicate'?[preview.total]:action.kind==='transform'?[action.index]:[]
+        const indices=replacement?replacement.indices:action.kind==='selection'?(action.duplicate?action.indices.map((_,i)=>preview.total+i):action.indices):action.kind==='duplicate'?[preview.total]:action.kind==='transform'?[action.index]:[]
         pendingSelection.current={pageId:currentId,sourceKey:key,indices}
       }
-      now.onCommit(file,current,result.bytes,result.strategy==='substitute'?label+' · Fuente alternativa: '+(result.font??'estándar'):result.strategy==='reencoded'?label+' · Fuente recodificada':label,working.isolated)
+      now.onCommit(file,current,result.bytes,result.strategy==='substitute'?label+' · Fuente alternativa: '+(result.font??'estándar'):result.strategy==='reencoded'?label+' · Fuente recodificada':label,working.isolated,paragraphs)
       return true
     } catch(error) {setEditError(error instanceof Error?error.message:String(error)); return false}
     finally {
@@ -315,7 +321,7 @@ export function useEditInspection(files: DocFile[], pages: DocPage[], active: bo
 
   return {
     preview, error, editError, mutating, drafting, setDrafting, draftBackground, previewParagraph, apply, pageIndex, move, zoom, setZoom,
-    loading, refreshing, ready,
+    loading, refreshing, ready, pageId:currentId, paragraphs:ready?current?.paragraphs??[]:[],
     selectedIndex, selectedIndices,
     setSelection: (indices:number[])=>{if(ready&&!mutationLock.current&&!drafting)setSelectedIndices([...new Set(indices)].sort((a,b)=>a-b))},
     select: (index: number | null) => { if (ready && !mutationLock.current && !drafting) setSelectedIndices(index===null?[]:[index]) },
